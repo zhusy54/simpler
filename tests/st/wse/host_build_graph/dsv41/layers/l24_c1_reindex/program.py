@@ -45,10 +45,14 @@ def resident_outputs(binding):
     pool = incoming["pool"]
     pool_end = pool["global_offset"] + pool["nbytes"]
     high_watermark = (max(binding.next_global_offset, incoming["global_high_watermark"], pool_end) + 63) // 64 * 64
-    outputs = dict(incoming, completion=binding.completion, global_high_watermark=high_watermark)
-    outputs.pop("selection_fa", None)
-    outputs["selection_sources"] = binding.outputs["selected_records"]
-    if "selection_fa" in binding.outputs:
-        outputs["selection_fa"] = binding.outputs["selection_fa"]
-        outputs.pop("selection_sources")
-    return outputs
+    return dict(
+        pool=pool,
+        pool_binding=incoming["pool_binding"],
+        pool_slots=incoming["pool_slots"],
+        table=incoming["table"],
+        selection_fa=binding.outputs["selection_fa"],
+        completion=binding.completion,
+        global_high_watermark=high_watermark,
+        provenance=binding.outputs["provenance"],
+        **{key: incoming[key] for key in ("page_bindings", "page_count") if key in incoming},
+    )

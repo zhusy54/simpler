@@ -23,14 +23,18 @@ and 1.015625 at positions 511 and 512 respectively. Position 512 enters the
 result. This case checks the exact selection order and the original
 per-owner attention bounds. The other cases check valid Top-512 membership
 and compare online sparse attention with absolute tolerance 0.003, relative
-tolerance 0.03 and zero outliers. Each of the two outputs triggers the full
-operator comparison.
+tolerance 0.03 and zero outliers. The two outputs share one operator precision check. For
+`fixed_batch` and `score_rounding_top512`, a separate exact comparison checks
+all 80 `selection_fa` headers in logical block order. For the other cases,
+the 80 copies must agree with their respective roots under the original
+threshold tie rule.
 
 The following device final-state views are for `fixed_batch`. Shapes include the capacity and padding actually observed by this case.
 
 | Final-state tensor | Observed shape per owner | dtype | Physical owner |
 | ------------------ | ------------------------ | ----- | -------------- |
 | `selected_positions` | `[1, 2052]` | u8 | 0,3,30,33,60,63,90,93 |
+| `selection_fa` | `[1, 2052]` | u8 | Columns 0, 1, 3 and 4 of each reticle |
 | `attention` | `[32, 512]` | bf16 | 0–1,3–4,30–31,33–34,60–61,63–64,90–91,93–94 |
 
 [Physical coordinates, data types and address lookup](../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses) · [Deployment](../../operators/c1_reindex_fa/kernels/orchestration/deploy.py)
@@ -53,6 +57,13 @@ The final 128 bytes of scores start at offset 4352.
 
 Preparation, scoring, selection, gathering and merging still execute inside ID 75 `scan_and_select`.
 History, score and summary publication synchronization and cross-Core gather are retained; empty shards publish zero counts and participate in communication.
-Selected-position distribution, FETCH and common attention remain separately deployed.
+Each Scan reads its own `cand_pool` row of 2049 signed 32-bit words.
+The 120 rows come from L20 in a resident chain or from validated Host rows.
+The root synchronizes its four PEs after writing the selected positions.
+Inside Scan, all 15 stripes join the publication barriers while ranks 0 through 9
+receive their own 513-word selection header. [Fetch](../../common/sparse_attn/fetch.py)
+(ID 56) consumes these same addresses on lanes 1 through 4, then attention
+(ID 134) consumes the local records and count. The shared home GM pool and
+the source-specific compressed and interleaved page tables remain distinct.
 
 Each summary contains `1 + 2 * pos_cap` 32-bit words for count, IDs and scores.

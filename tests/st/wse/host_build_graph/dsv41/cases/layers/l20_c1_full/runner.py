@@ -18,7 +18,14 @@ from simpler.task_interface import CallConfig
 from ....common.deployment import LI_GROUPS
 from ....common.tensor_transfer import Endpoint
 from ....layers.l20_c1_full import program
-from ...common.layer_outputs import check_c1, collect, tail_fields, verify_indexer
+from ...common.layer_outputs import (
+    check_c1,
+    collect,
+    tail_fields,
+    verify_c1_fetch,
+    verify_candidate_pool,
+    verify_indexer,
+)
 from ...common.native_predecessor import export_layer, target_fingerprint
 from ...common.task_barrier import check_layer
 from . import application, golden
@@ -32,8 +39,13 @@ def fields(binding, expected):
             endpoints = tuple(binding.outputs["selected_records"])
             specs[output] = dict(owners=owners, endpoints=endpoints, storage_dtype=expected[output].dtype.str)
     if "candidate_blocks" in expected:
-        specs["candidate_blocks"] = dict(
-            owners=[g[0] for g in LI_GROUPS], endpoints=tuple(binding.outputs["candidate_records"]), storage_dtype="|u1"
+        roots = [group[0] for group in LI_GROUPS]
+        headers = binding.stages["retrieve"].output_addresses["candidate_blocks"]
+        specs["candidate_blocks"] = dict(owners=roots, endpoints=tuple(headers[r] for r in roots), storage_dtype="|u1")
+        specs["cand_pool"] = dict(
+            owners=list(range(120)),
+            endpoints=tuple(binding.outputs["cand_pool"][rank] for rank in range(120)),
+            storage_dtype="|u1",
         )
     for field in ("split_k", "split_s", "combined_k"):
         if field in expected:
@@ -73,6 +85,7 @@ def run_with_worker(
     if pool_offset is not None:
         inputs.attention["pool_offset"] = pool_offset
     expected = golden.reference(inputs)
+    expected["cand_pool"] = application.candidate_pool(expected["candidate_blocks"])
     built = program.build(build_dir=work / "build", pto_isa_root=pto_isa_root) if built is None else built
     if config is None:
         config = CallConfig()
@@ -97,9 +110,10 @@ def run_with_worker(
         gate=binding.stages["gate"].verify(worker),
         ffn=binding.stages["ffn"].verify(worker),
     )
-    for stage in ("retrieve", "reindex", "c1_reuse_fa"):
-        if stage in binding.stages:
-            routes[stage] = binding.stages[stage].verify(worker)
+    routes["retrieve"] = binding.stages["retrieve"].verify(worker)
+    routes["gen_cand_pool"] = verify_candidate_pool(binding)
+    routes["indexed_attention"] = binding.stages["indexed_attention"].verify(worker)
+    verify_c1_fetch(binding, 20, actual["selected_positions"], actual["compressed_pool"][0], inputs.attention["table"])
     evidence = dict(
         case=case,
         routes=routes,

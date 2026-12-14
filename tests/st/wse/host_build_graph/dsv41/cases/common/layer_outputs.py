@@ -17,6 +17,7 @@ application comparison adapter; no device payload is calculated here.
 import numpy as np
 
 from ...common.deployment import EXPERT_UP, LI_GROUPS
+from ...common.host_binding import same_span
 from .native_validation import read
 
 
@@ -40,6 +41,33 @@ def assemble(actual, owners, final_references):
         ordered = {owner: blocks[owner] for owner in sorted(blocks)}
         logical[name] = ReferencedShards(ordered, final_references[name]) if name in final_references else ordered
     return logical
+
+
+def validate_c1_layout(name, record, value, dtype, physical):
+    size = value[0].size * (2 if dtype == "bf16" else value.itemsize)
+    if len(record.get("layout", [])) != len(value):
+        raise ValueError(f"native predecessor {name} physical layout missing")
+    for source, entry in zip(record["layout"], record["owners"], strict=True):
+        offset = entry["address"] - source["base"]
+        start = entry["address"]
+        identity = entry["backing_identity"]
+        owner = entry["address_space"], entry["child"], entry["core"]
+        window = owner, source["base"], source["size"]
+        bound, spans = physical.setdefault(identity, (window, []))
+        if (
+            not identity
+            or window != bound
+            or physical.setdefault(owner, identity) != identity
+            or any(start < right and left < start + size for left, right in spans)
+            or entry["bytes"] != size
+            or entry["backing_identity"] != source["identity"]
+            or entry["address"] != source["address"]
+            or source["base"] <= 0
+            or offset < 0
+            or size > source["size"] - offset
+        ):
+            raise ValueError(f"native predecessor {name} physical endpoint differs")
+        spans.append((start, start + size))
 
 
 def tail_fields(binding, expected):
@@ -173,17 +201,25 @@ def check_c1(application, case, actual, expected, owners, *, provenance=None):
     for name in application.HANDOFF_EXACT:
         checks[name]["exact"] = measure(name, actual[name], expected[name])
 
+    precision = dict(expected)
+    if case == "l20_c1_full":
+        pool = application.candidate_pool(expected["candidate_blocks"])
+        if not measure("cand_pool", precision.pop("cand_pool"), pool)["passed"]:
+            raise ValueError("native predecessor candidate pool reference differs from the token roots")
+        checks["cand_pool"]["exact"] = measure("cand_pool", actual["cand_pool"], pool)
+        del views["cand_pool"]
     observations = {}
     errors, _ = application.final_checks["layer_precision"](
         case,
         views,
         observations=observations,
         provenance=provenance,
-        exported=expected if provenance is not None else None,
+        exported=precision if provenance is not None else None,
     )
-    if errors and not expected.keys() <= observations.keys():
+    if not precision.keys() <= observations.keys():
         raise ValueError("native predecessor layer precision omitted outputs")
-    for name, tests in checks.items():
+    for name in precision:
+        tests = checks[name]
         tests["layer_precision"] = observations.pop(name)
         if name in ("split_k", "combined_k"):
             for field in ("unchanged", "replicas", "dequant"):
@@ -224,3 +260,72 @@ def verify_indexer(binding):
         assert writeback["publication_payload_bytes"] == writeback["aligned_publication_bytes"] == 0
         assert writeback["target_payload_bytes"] == key.rows * 8 * (64 + 4) * 2
     return routes
+
+
+def verify_candidate_pool(binding):
+    """Check the eight actual source regions and the one segment per destination."""
+    plan = binding.stages["gen_cand_pool"]
+    report = plan.verify(binding.worker)
+    assert report["members"] == report["receivers"] == 120
+    assert report["regions"] == 8 and not report["zero_incoming_members"]
+    assert report["local_bytes"] == report["measured_bytes"] == 120 * 8196
+    assert not report["foreign_bytes"] and report["copy_ranges"] == 120 * 4
+    headers = binding.stages["retrieve"].output_addresses["candidate_blocks"]
+    spans = {rank: (child, data) for _, child, rank, data in plan.region_observations}
+    assert not plan.publications and len(plan.gathers) == 1
+    for group, region in zip(LI_GROUPS, plan.region_binding.regions, strict=True):
+        root = group[0]
+        assert region.member == root and same_span(region.endpoint, headers[root])
+        base = binding.worker.device_memory(worker_id=root // 30).get_base_addr(coreid=root % 30)
+        assert region.offset == headers[root].address.base - base.base
+        for owner in group:
+            child, core = divmod(owner, 30)
+            assert spans[owner] == (child, ((root, region.offset, 0, 8196),))
+            destination = binding.outputs["cand_pool"][owner]
+            assert (destination.child, destination.core, destination.device_id) == (
+                child,
+                core,
+                binding.device_ids[child],
+            )
+            _, tensor, _, _, _, placed = plan.gathers[0][child][core]
+            assert placed == core and destination.nbytes == 8196
+            assert (
+                tensor.buffer == destination.tensor().buffer and tensor.byte_offset == destination.tensor().byte_offset
+            )
+    return report
+
+
+def verify_c1_fetch(binding, layer, positions, pool, table):
+    """Check the full local headers and identify actual readers separately."""
+    if layer == 24:
+        fetch = binding.stages["reindex"].fetch
+    else:
+        fetch = binding.stages["indexed_attention" if layer == 20 else "c1_reuse_fa"]
+    for token, group in enumerate(LI_GROUPS):
+        for stripe, owner in enumerate(group[:10]):
+            half, lane = divmod(stripe, 5)
+            key = token, half, lane
+            fields = fetch.endpoints[key]
+            endpoint = fields["selection"]
+            assert (endpoint.child, endpoint.core) == divmod(owner, 30)
+            assert endpoint.device_id == binding.device_ids[endpoint.child] and endpoint.nbytes == 2052
+            if layer in (20, 24):
+                assert same_span(endpoint, binding.outputs["selection_fa"][key])
+            header = read(binding.worker, endpoint, "<i4", (513,))
+            if positions is None:
+                ids = binding.resident_inputs["ids"][token]
+                assert header[0] == len(ids) and np.all(header[1 + len(ids) :] == -1)
+                np.testing.assert_array_equal(header[1 : 1 + len(ids)], ids)
+            else:
+                np.testing.assert_array_equal(header.view("u1"), positions[token].ravel())
+            np.testing.assert_array_equal(read(binding.worker, fields["pages"], "<u4", table.shape), table)
+            assert ("records" in fields) == ("count" in fields) == bool(lane)
+            if lane:
+                first = (lane - 1) * 128
+                ids = header[1 + first : 1 + min(first + 128, int(header[0]))]
+                count = read(binding.worker, fields["count"], "<u4", (1,))
+                assert count[0] == len(ids)
+                slots = table[ids // 128] * 128 + ids % 128
+                records = read(binding.worker, fields["records"], "u1", (128, 320))
+                np.testing.assert_array_equal(records[: len(ids)], pool[slots])
+    assert len(fetch.endpoints) == 80

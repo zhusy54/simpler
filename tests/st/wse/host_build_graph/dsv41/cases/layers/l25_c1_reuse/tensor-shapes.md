@@ -4,12 +4,19 @@ This document preserves the source model shapes and logical owner numbering. Sou
 
 ## Current 120-core deployment
 
+The file-backed case reconstructs the local selection headers from eight
+verified L24 roots. In the resident chain each of the 80 FA Cores keeps
+its L24 selection address. Fetch 56 uses the L20 compressed pool on the
+64 cache lanes. Each reads at most 128 records of 320 bytes and passes
+the local buffer and one U32 count to Attention 134. Lane 0 of each
+five-Core group processes the private L25 window.
+
 Each of the remaining 15 C1 layers consumes the latest index and L20 compressed cache. L25 separately checks the provenance of the L24 IDs and L20 cache, as well as the L20 run identifier used by L24. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
 The existing `l25_c1_reuse` case runs the device and computes reference outputs from the same `LayerSample`. L25 `golden.py`
 converts inputs to logical arrays and reuses the math shared with standalone operators under `examples/dsv41/golden/`: mHC, Q/KV projection,
 window update, C1 Reuse Attention, WO, and Gate. Activations, expert IDs, and weights from Gate
-feed four slots. The standalone case follows kernel-lib `3ce84d595843113fc72aaddb877700b474ba7b99`.
+feed four slots. The standalone case follows kernel-lib `7ac79f42060231d9b320d50587ae83337497b235`.
 Its Gate uses `DSV41_GATE_RECIPES_DISPATCH` for local routed rows with upward-rounded MX32 scales.
 Cross-rank requests use the sample’s prequantized FP8 and scale bytes. The shared slot retains OCP quantization
 and the original local request order. `DSV41_FFN_RECIPES_BF16` rounds Gate and Up to BF16 before SwiGLU.

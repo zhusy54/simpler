@@ -46,46 +46,94 @@ def _check_predecessor(source, root, layer):
     shutil.copytree(source, root)
     manifest = root / "native-layer.json"
     original = (source / "native-layer.json").read_text()
-    faults = ["missing-exact", "failed-final", "wrong-basis", "changed-address", "missing-output", "old-revision"]
-    faults += ["missing-dequant", "wrong-hash", "changed-replica"] if layer == 20 else ["unrelated-execution"]
-    faults.insert(0, "changed-reference")
+    faults = [
+        "changed-reference",
+        "missing-exact",
+        "failed-final",
+        "wrong-basis",
+        "changed-address",
+        "missing-output",
+        "old-revision",
+    ]
+    if layer == 20:
+        faults += [
+            "missing-dequant",
+            "wrong-hash",
+            "overlapping-candidate",
+            "candidate-padding",
+            "missing-candidate",
+            "changed-replica",
+        ]
+    else:
+        faults.append("unrelated-execution")
     for fault in faults:
         data = json.loads(original)
-        checks = data["comparisons"]["selected_positions"]["checks"]
-        if fault == "changed-reference":
-            output = data["outputs"]["window"]
-            ref = root / output["reference"]
-            values = np.load(ref, allow_pickle=False)
-            values[:, 0, 0] ^= 8
-            np.save(ref, values, allow_pickle=False)
-            output["reference_sha256"] = hashlib.sha256(ref.read_bytes()).hexdigest()
-        elif fault == "missing-exact":
-            del checks["exact"]
-        elif fault == "failed-final":
-            checks["layer_precision"]["passed"] = False
-        elif fault == "missing-dequant":
-            del data["comparisons"]["combined_k"]["checks"]["combined_k_dequant"]
-        elif fault == "wrong-basis":
-            data["index_cache_basis"] = "different"
-        elif fault == "changed-address":
-            data["outputs"]["selected_positions"]["owners"][0]["address"] += 4
-        elif fault == "missing-output":
-            del data["outputs"]["slot1_weight_0"], data["comparisons"]["slot1_weight_0"]
-        elif fault == "old-revision":
-            data["source_revision"] = "0" * 40
-        elif fault == "unrelated-execution":
-            data["provenance"][1]["execution_sha256"] = "0" * 64
-        elif fault == "wrong-hash":
-            data["outputs"]["combined_k"]["owners"][7]["sha256"] = "0" * 64
-        elif fault == "changed-replica":
-            entry = data["outputs"]["combined_k"]["owners"][7]
-            path = root / entry["file"]
-            payload = bytearray(path.read_bytes())
-            payload[544] ^= 8
-            path.write_bytes(payload)
-            entry["sha256"] = hashlib.sha256(payload).hexdigest()
+        _inject_fault(data, fault, root)
         manifest.write_text(json.dumps(data))
         with pytest.raises(ValueError, match="native predecessor"):
             NativeProducer(root, layer)
-        if fault == "changed-reference":
-            shutil.copyfile(source / output["reference"], ref)
+        if fault == "candidate-padding":
+            output = data["outputs"]["cand_pool"]
+            for name in (output["owners"][119]["file"], output["reference"]):
+                shutil.copyfile(source / name, root / name)
+        elif fault == "changed-reference":
+            name = data["outputs"]["window"]["reference"]
+            shutil.copyfile(source / name, root / name)
+
+
+def _damage_candidate(data, fault, root):
+    output = data["outputs"]["cand_pool"]
+    if fault == "overlapping-candidate":
+        other = data["outputs"]["candidate_blocks"]["owners"][0]
+        output["layout"][0]["address"] = output["owners"][0]["address"] = other["address"] + 4
+    elif fault == "missing-candidate":
+        output["owners"].pop()
+    else:
+        entry = output["owners"][119]
+        path = root / entry["file"]
+        payload = bytearray(path.read_bytes())
+        payload[-1] ^= 1
+        path.write_bytes(payload)
+        entry["sha256"] = hashlib.sha256(payload).hexdigest()
+        _damage_reference(root, output, (119, 0, -1), 1)
+
+
+def _damage_reference(root, output, index, mask):
+    ref = root / output["reference"]
+    values = np.load(ref, allow_pickle=False)
+    values[index] ^= mask
+    np.save(ref, values, allow_pickle=False)
+    output["reference_sha256"] = hashlib.sha256(ref.read_bytes()).hexdigest()
+
+
+def _inject_fault(data, fault, root):
+    checks = data["comparisons"]["selected_positions"]["checks"]
+    if fault == "changed-reference":
+        _damage_reference(root, data["outputs"]["window"], (slice(None), 0, 0), 8)
+    elif fault == "missing-exact":
+        del checks["exact"]
+    elif fault == "failed-final":
+        checks["layer_precision"]["passed"] = False
+    elif fault == "missing-dequant":
+        del data["comparisons"]["combined_k"]["checks"]["combined_k_dequant"]
+    elif fault == "wrong-basis":
+        data["index_cache_basis"] = "different"
+    elif fault == "changed-address":
+        data["outputs"]["selected_positions"]["owners"][0]["address"] += 4
+    elif fault == "missing-output":
+        del data["outputs"]["slot1_weight_0"], data["comparisons"]["slot1_weight_0"]
+    elif fault == "old-revision":
+        data["source_revision"] = "0" * 40
+    elif fault == "unrelated-execution":
+        data["provenance"][1]["execution_sha256"] = "0" * 64
+    elif fault == "wrong-hash":
+        data["outputs"]["combined_k"]["owners"][7]["sha256"] = "0" * 64
+    elif fault.endswith("-candidate") or fault == "candidate-padding":
+        _damage_candidate(data, fault, root)
+    elif fault == "changed-replica":
+        entry = data["outputs"]["combined_k"]["owners"][7]
+        path = root / entry["file"]
+        payload = bytearray(path.read_bytes())
+        payload[544] ^= 8
+        path.write_bytes(payload)
+        entry["sha256"] = hashlib.sha256(payload).hexdigest()

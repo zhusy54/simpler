@@ -1,12 +1,12 @@
 # l20_c1_full
 
-The kernel-lib contract is `3ce84d595843113fc72aaddb877700b474ba7b99`. The L25 fixture runs the full native predecessor and its original golden checks.
+The kernel-lib contract is `7ac79f42060231d9b320d50587ae83337497b235`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
 L20 produces the main KV, split and combined index K, per-query candidate blocks, valid counts, and this layer's TopID. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
-Compressor Task 81 passes the full normalized row to K and writes shared home GM according to the main KV page table. K pipeline Task 132 preserves the 68 B record and writes index replicas through a dependent native transfer to all eight owners. Each Q head consists of a 64 B codeword and a 4 B scale; each query has 32 scaled BF16 weights (64 B in total). The layer invokes `c1_retrieval` for a full scan and obtains both root-core results from the same `c1_retrieval_scan_and_select`; `selected_positions` goes to the `sparse_attn` deployed directly by the layer, while `candidate_blocks` and read-only combined K go to L24.
+Compressor Task 81 passes the full normalized row to K and writes shared home GM according to the main KV page table. K pipeline Task 132 preserves the 68 B record and writes index replicas through a dependent native transfer to all eight owners. Each Q head consists of a 64 B codeword and a 4 B scale; each query has 32 scaled BF16 weights (64 B in total). The retrieval scan writes both root-core headers and delivers ten local selection copies per query. L24 consumes candidates and read-only combined K.
 
 Both Q and K use adjacent RoPE followed by direct MXFP4 RNE by default.
 Nonempty K history must carry the exact `index_cache_basis`. L20 passes
@@ -15,7 +15,14 @@ this tag to L24 alongside the combined pages. Each of eight tokens has
 gathers one BF16 [1,32] weight row from the single owner. A custom Q
 placement adds a Q transfer for each missing receiver only.
 
-The entire retrieval Run finishes before selection transfer. Each of the eight roots provides one 2052-byte header to ten FA owners. All transfers finish before sparse attention.
+Within Scan 138, the four PEs at each query root join before distributing
+the 2052-byte selection to the first two columns. After Scan completes,
+`gen_cand_pool` (120) gathers each 8196-byte candidate header onto the
+15 Cores of that query. The four PEs copy 2049 bytes each. Fetch 56 reads
+local selection copies and paged KV, then Attention 134 consumes the local
+records. Each of the 16 head groups has one window lane and four cache
+lanes. The 64 cache lanes each have capacity for 128 records of 320 bytes
+and one U32 length.
 
 The following is the device end-state view for `l20_c1_full`. Shapes include the capacity and padding actually observed in this case.
 
@@ -26,6 +33,7 @@ The following is the device end-state view for `l20_c1_full`. Shapes include the
 | `combined_k` | `[16, 544]` | u8 | 0–7 |
 | `compressed_pool` | `[256, 320]` | u8 | Shared home GM |
 | `selected_positions` | `[1, 2052]` | u8 | 0, 3, 30, 33, 60, 63, 90, 93 |
+| `cand_pool` | `[1, 8196]` | u8 | 0–119, one I32 count and 2048 block IDs per Core |
 | `candidate_blocks` | `[1, 8196]` | u8 | 0, 3, 30, 33, 60, 63, 90, 93 |
 | `compressed_pages` | `[1, 8]` | u8 | 0 |
 | `combined_pages` | `[1, 4]` | u8 | 0 |
@@ -52,7 +60,7 @@ The following is the device end-state view for `l20_c1_full`. Shapes include the
 
 ## Task order and tensor sources
 
-[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [c1_compressor](../../c1_compressor/tensor-shapes.md) → [Q](../../q/tensor-shapes.md) → [Weights](../../weights/tensor-shapes.md) → [K](../../k/tensor-shapes.md) → [C1 retrieval](../../c1_retrieval/tensor-shapes.md) → [sparse_attn](../../sparse_attn/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
+[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [c1_compressor](../../c1_compressor/tensor-shapes.md) → [Q](../../q/tensor-shapes.md) → [Weights](../../weights/tensor-shapes.md) → [K](../../k/tensor-shapes.md) → [C1 retrieval](../../c1_retrieval/tensor-shapes.md) → gen_cand_pool → Fetch → [sparse_attn](../../sparse_attn/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
 
 The source layer publishes I32[2049] candidate headers, I32[513] selection headers, split/combined K, the compressed pool, and page tables. Valid counts and IDs share the header. [Address lookup](../../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses)
 
@@ -65,6 +73,11 @@ The eight queries have 9–16 visible positions each. Both `selected_positions`
 and `candidate_blocks` must match exactly, including order, count and padding.
 The compressed pool, both page tables and `split_s` also require an exact
 comparison in addition to the complete `layer_precision` check.
+The separate exact `cand_pool` check compares all 120 records against the
+eight independent candidate headers, including the count and -1 padding.
+The file archive retains each copy and each root. Its reader verifies the
+replica reference against the roots and reruns the complete precision group
+on the other 118 fields.
 
 Each K layout has an independent budget of `round(0.01 * bytes)` for
 newly written FP4 payloads on the first owner. For this batch that is
@@ -78,4 +91,4 @@ GM home window. By default, the pool follows the initial transport
 allocations. An explicit offset does not lower the next free GM address.
 The explicit placement test uses 16 MiB and the four-PE K postprocess build.
 It checks the original layer outputs and the pool tensor bound to every
-attention participant on all four Devices.
+Fetch participant on all four Devices.

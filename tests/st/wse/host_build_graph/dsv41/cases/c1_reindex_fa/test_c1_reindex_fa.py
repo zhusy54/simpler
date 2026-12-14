@@ -21,6 +21,7 @@ from tests.st.wse.host_build_graph.dsv41.cases.common.golden.numerics import bf1
 from tests.st.wse.host_build_graph.dsv41.cases.common.golden.retrieval import ordered_ids, rounding_recheck_sample
 from tests.st.wse.host_build_graph.dsv41.cases.common.native_validation import check_groups
 from tests.st.wse.host_build_graph.dsv41.common.deployment import FA_GROUPS
+from tests.st.wse.host_build_graph.dsv41.common.tensor_transfer import Endpoint
 from tests.st.wse.host_build_graph.dsv41.operators.c1_reindex_fa.kernels.orchestration.deploy import deploy
 from tests.st.wse.host_build_graph.dsv41.operators.c1_reindex_fa.program import build_program
 
@@ -88,7 +89,7 @@ def check_c1_reindex_cutoff_matches_qsli_bf16_fma():
 
 
 @pytest.mark.parametrize("case", application.cases)
-def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profile):
+def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profile, monkeypatch):
     if case == "score_rounding_top512":
         check_cann_bf16_fma_midpoints()
         check_c1_reindex_cutoff_matches_qsli_bf16_fma()
@@ -110,7 +111,22 @@ def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profil
             with pytest.raises((ValueError, RuntimeError, IndexError)):
                 memory.get_base_addr(coreid=30)
 
+        def reject_write(*args, **kwargs):
+            pytest.fail("invalid Reindex inputs reached a device write")
+
         def run(inputs):
+            if case == "fixed_batch":
+                with monkeypatch.context() as guard:
+                    guard.setattr(worker, "copy_to", reject_write)
+                    for bad in (
+                        dict(query=inputs["query"][..., :-1]),
+                        dict(weight=inputs["weight"][:, :-1]),
+                        dict(combined=inputs["combined"][:, :-1]),
+                        dict(start=256, blocks=[[16]] * 8),
+                    ):
+                        with pytest.raises(ValueError):
+                            deploy(worker, dict(inputs, **bad), device_ids=devices)
+
             deployment = deploy(worker, inputs, device_ids=devices)
             handles = program.register(worker, deployment)
             evidence = []
@@ -134,6 +150,17 @@ def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profil
                     owner: read(worker, endpoint.address, (1, 513), "<i4")
                     for owner, endpoint in deployment.selected.items()
                 }
+                replicas = deployment.outputs["selection_fa"]
+                assert len(replicas) == 80
+                copies = {}
+                for (token, half, lane), endpoint in replicas.items():
+                    owner = FA_GROUPS[2 * token + half][lane]
+                    assert (endpoint.child, endpoint.core) == divmod(owner, 30)
+                    copies[owner] = read(worker, endpoint.address, (1, 513), "<i4")
+                    np.testing.assert_array_equal(copies[owner], views["selected_positions"][FA_GROUPS[2 * token][0]])
+                evidence[-1]["selection_replicas"] = len(copies)
+                if inputs["observe_selection_fa"]:
+                    views["selection_fa"] = {owner: row.view("u1") for owner, row in copies.items()}
                 if previous is not None:
                     for name, fields in views.items():
                         for owner, value in fields.items():
@@ -142,15 +169,37 @@ def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profil
             (tmp_path / "evidence.json").write_text(
                 json.dumps(dict(case=case, generations=2, evidence=evidence), indent=2) + "\n"
             )
+            if case == "fixed_batch":
+                # A resident page may not overlap the Scan metadata, even before the first task starts.
+                pages = {key: fields["pages"] for key, fields in deployment.fetch.endpoints.items()}
+                arena = (
+                    worker.device_memory(worker_id=0).get_base_addr(coreid=0)
+                    + deployment.scan_args[0].tensor(0).byte_offset
+                )
+                pages[0, 0, 0] = Endpoint(arena, pages[0, 0, 0].nbytes, 0, 0, devices[0])
+                original = read(worker, arena, (1,), "<u4")
+                with pytest.raises(ValueError, match="overlaps writable"):
+                    deploy(
+                        worker,
+                        dict(inputs, start=inputs["start"] + 1, page_bindings=pages, page_count=len(inputs["table"])),
+                        device_ids=devices,
+                    )
+                np.testing.assert_array_equal(read(worker, arena, (1,), "<u4"), original)
             return views
 
         checks = []
 
         groups = {}
 
-        def compare(actual, *, final_check):
+        def compare(actual, expected=None, *, final_check=None):
             name = next(name for name, fields in views.items() if fields is actual)
-            groups.setdefault(final_check, []).append(name)
+            if final_check is not None:
+                groups.setdefault(final_check, []).append(name)
+            else:
+                stacked = np.stack([actual[owner] for owner in sorted(actual)])
+                assert stacked.dtype == expected.dtype
+                np.testing.assert_array_equal(stacked, expected)
+                checks.append(dict(output=name, check="exact", elements=stacked.size))
 
         application.example(case, run, compare)
         checks.extend(check_groups(case, application.final_checks, groups, views))

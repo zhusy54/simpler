@@ -2,7 +2,7 @@
 
 ## Source 120-Core deployment
 
-Retrieval reads populated index pages and the main KV pool. Each query scans blocks of eight positions across three columns, totaling 15 Cores, in one reticle; padding is masked by valid counts, and the root Core merges Top-512 while also producing at most 2048 candidate blocks.
+Retrieval reads populated index pages and exposes the main KV pool for Fetch. Each query scans blocks of eight positions across three columns, totaling 15 Cores, in one reticle; padding is masked by valid counts, and the root Core merges Top-512 while also producing at most 2048 candidate blocks.
 
 ## Inputs, shards and delivery
 
@@ -18,9 +18,11 @@ Linked Q binds either a local 2176-byte record with zero stride or an
 eight-row view with a 2176-byte token stride. The local weight row
 contains 32 scaled BF16 values.
 
-For standalone deployment, the Host first prepares read-only pages and rounds scaled FP32 logical weights to BF16, writes them to each query's 15 scanning Cores, and exports them through `scan_weights`. When the caller provides `scan_q`, scanning directly binds the already scaled upstream `scan_weights`. The device executes only `c1_retrieval_scan_and_select` (120 Cores). Each PE directly reads four historical K blocks remotely into its own matrix input buffer for 32 positions. After all four PEs publish scores, four lanes gather each stripe's summary. The root Core waits until all four PEs have gathered summaries before publishing selected positions and candidate blocks. Code midpoint cases are accepted in the [K cases](../k/tensor-shapes.md).
+For standalone deployment, the Host first prepares read-only pages and rounds scaled FP32 logical weights to BF16, writes them to each query's 15 scanning Cores, and exports them through `scan_weights`. When the caller provides `scan_q`, scanning directly binds the already scaled upstream `scan_weights`. The compute entry is `c1_retrieval_scan_and_select` (ID 138, 120 Cores). Native cache publication precedes this entry for foreign sources. Local shards read owner SRAM directly. Each PE directly reads four historical K blocks remotely into its own matrix input buffer for 32 positions. After all four PEs publish scores, four lanes gather each stripe's summary. The root Core waits until all four PEs have gathered summaries before publishing selected positions and candidate blocks. Code midpoint cases are accepted in the [K cases](../k/tensor-shapes.md).
 
-The L20 Compressor writes the main KV pool, while the K pipeline publishes index pages and directly binds the existing 2176 B query record on each Core and 64 B of weights per query. The complete layer explicitly deploys [sparse_attn](../sparse_attn/tensor-shapes.md) after `c1_retrieval_scan_and_select`, consuming positions selected by that same scan and the main pool written by Compressor.
+The L20 Compressor writes the main KV pool, while the K pipeline publishes index pages and directly binds the existing 2176 B query record on each Core and 64 B of weights per query. Inside Scan, the root's four PEs synchronize after writing the selection header. All 15 stripes join the two lane barriers in [publish_selection_fa](../../common/selection_fa.h). Ranks 0 through 9 each gather one 2052-byte header from the root into separate local storage. Across eight queries this produces 80 copies. The operator checks each copy against its root.
+
+L20 distributes the candidate header to all 120 Cores (ID 120), then runs [Fetch](../../common/sparse_attn/fetch.py) (ID 56) and [sparse attention](../sparse_attn/tensor-shapes.md) (ID 134). The main pool remains live through the final cache consumer.
 
 Standalone cases check position and candidate headers against independent
 scores. Every scan weight is checked exactly and again by the logical

@@ -28,7 +28,7 @@ from ...common.deployment import (
 )
 from .golden.backbone import slot_rows
 from .golden.experts import route_capacity
-from .layer_outputs import check, check_c1
+from .layer_outputs import check, check_c1, validate_c1_layout
 
 BACKEND = "simpler-native-wsesim-layer-v1"
 
@@ -98,6 +98,7 @@ def _index_output_owners(layer, case):
         )
         if layer == 20:
             owners["candidate_blocks"] = [members[0] for members in LI_GROUPS]
+            owners["cand_pool"] = list(range(120))
         else:
             owners["c2_state"] = tokens
     if case == "with_engram":
@@ -119,7 +120,7 @@ def _index_output_owners(layer, case):
 def _location(name, rank, experts):
     if name.startswith("slot") or name in ("selected", "weights"):
         return experts[rank][:2]
-    if name in ("window", "selected_positions", "candidate_blocks"):
+    if name in ("window", "selected_positions", "candidate_blocks", "cand_pool"):
         child, row, column = coordinate(rank)
         return child, row * COLUMNS + column
     if name in ("c2_state", "engram_y"):
@@ -147,31 +148,11 @@ def _c1_layout(worker, name, endpoints):
     return layout
 
 
-def _validate_c1_layout(name, record, value, dtype, physical):
-    size = value[0].size * (2 if dtype == "bf16" else value.itemsize)
-    if len(record.get("layout", [])) != len(value):
-        raise ValueError(f"native predecessor {name} physical layout missing")
-    for source, entry in zip(record["layout"], record["owners"], strict=True):
-        offset = entry["address"] - source["base"]
-        location = entry["backing_identity"], entry["address"]
-        if (
-            location in physical
-            or entry["bytes"] != size
-            or entry["backing_identity"] != source["identity"]
-            or entry["address"] != source["address"]
-            or source["base"] <= 0
-            or offset < 0
-            or size > source["size"] - offset
-        ):
-            raise ValueError(f"native predecessor {name} physical endpoint differs")
-        physical.add(location)
-
-
 def _validate_index_records(layer, case, records, expected, topology):
     owners = _index_output_owners(layer, case)
     if records.keys() != owners.keys() or expected.keys() != owners.keys():
         raise ValueError("native predecessor requires every original Indexer layer observation")
-    physical = set()
+    physical = {}
     experts = balanced_expert_placement([item["device_id"] for item in topology])
     for name, ranks in owners.items():
         record = records[name]
@@ -184,7 +165,7 @@ def _validate_index_records(layer, case, records, expected, topology):
         ):
             raise ValueError(f"native predecessor {name} replica count or reference differs")
         if layer in (20, 24):
-            _validate_c1_layout(name, record, value, dtype, physical)
+            validate_c1_layout(name, record, value, dtype, physical)
         for rank, entry in zip(ranks, record["owners"], strict=True):
             child, core = _location(name, rank, experts)
             if (

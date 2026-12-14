@@ -1,6 +1,6 @@
 # L0 SWA full-layer case
 
-The fixed source is kernel-lib `3ce84d595843113fc72aaddb877700b474ba7b99`.
+The fixed source is kernel-lib `7ac79f42060231d9b320d50587ae83337497b235`.
 The native case retains batch 8, hidden 5120, 64 attention heads, 384 expert
 scores and four complete expert-slot outputs. The selected runtime is the
 explicit `tests/st/wse/configs/l25_c1_reuse_30core.json` model, four Devices,

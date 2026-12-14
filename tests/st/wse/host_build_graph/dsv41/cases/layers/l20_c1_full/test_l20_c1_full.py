@@ -18,8 +18,8 @@ import pytest
 from tests.st.wse.host_build_graph.dsv41.cases.common.golden.index_search import measure_topk
 from tests.st.wse.host_build_graph.dsv41.cases.common.golden.layer_math import measure_layer_fp4
 from tests.st.wse.host_build_graph.dsv41.cases.layers.l20_c1_full.runner import run_with_worker
+from tests.st.wse.host_build_graph.dsv41.common.sparse_attn.fetch import FIELDS
 from tests.st.wse.host_build_graph.dsv41.layers.l20_c1_full import program
-from tests.st.wse.host_build_graph.dsv41.operators.sparse_attn.kernels.orchestration.layout import FIELDS
 
 pytestmark = [
     pytest.mark.platforms(["wsesim"]),
@@ -37,14 +37,15 @@ def test_explicit_pool_offset(wse_layer_worker, st_device_ids, tmp_path):
     pool = binding.outputs["main_cache"]["pool"]
     assert pool["global_offset"] == offset
     assert binding.next_global_offset >= offset + pool["nbytes"]
-    tasks = binding.stages["indexed_attention"].task_args_by_device
-    for task, home in zip(tasks, pool["home_tensors"], strict=True):
+    for task, home in zip(binding.stages["indexed_attention"].fetch_args, pool["home_tensors"], strict=True):
         assert task.tensor_count() == 20 * len(FIELDS)
-        for i in range(FIELDS.index("cache"), task.tensor_count(), len(FIELDS)):
+        for i in range(FIELDS.index("pool"), task.tensor_count(), len(FIELDS)):
             actual = task.tensor(i)
             assert actual.buffer == home.buffer and actual.byte_offset == home.byte_offset == offset
 
     checks = evidence["checks"]
+    assert set(checks["cand_pool"]["checks"]) == {"exact"}
+    assert checks["cand_pool"]["checks"]["exact"]["elements"] == 120 * 8196
     for field in (
         "selected_positions",
         "candidate_blocks",

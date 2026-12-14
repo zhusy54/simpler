@@ -29,7 +29,7 @@ __all__ = [
     "balanced_expert_placement",
 ]
 
-SOURCE_REVISION = "3ce84d595843113fc72aaddb877700b474ba7b99"
+SOURCE_REVISION = "7ac79f42060231d9b320d50587ae83337497b235"
 ROUTED_UP = tuple(tuple(range(30 * r, 30 * r + 24)) for r in range(3))
 SHARED_UP = tuple(range(90, 120)) + tuple(30 * r + lane for r in range(3) for lane in (24, 25))
 EXPERT_UP = (*ROUTED_UP, SHARED_UP)

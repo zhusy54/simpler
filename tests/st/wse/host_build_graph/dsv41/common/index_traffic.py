@@ -18,3 +18,22 @@ def track_transfers(**bindings):
         ]
         for name, endpoints in bindings.items()
     }
+
+
+def trace_handoff(traces, label, endpoints, producer, consumer):
+    """Record a required-written edge for each original logical owner."""
+    for owner, endpoint in endpoints.items():
+        traces.append(
+            dict(
+                name=f"{label}-{owner}",
+                owner=owner,
+                address=endpoint.address.base,
+                bytes=endpoint.nbytes,
+                child=endpoint.child,
+                core=endpoint.core,
+                device_id=endpoint.device_id,
+                producer=producer,
+                consumer=consumer,
+                require_written=True,
+            )
+        )

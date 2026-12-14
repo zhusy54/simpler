@@ -11,19 +11,18 @@
 
 from types import SimpleNamespace
 
-import numpy as np
-from simpler.task_interface import DataType
-
 from .....common import host_binding, tensor_transfer
 from .....common.c1_cache import bind_index_cache, bind_main_cache
 from .....common.deployment import LI_GROUPS
 from .....common.deployment import require_die as require_native_die
-from .....common.exchange.native import upload
+from .....common.exchange import native as exchange
+from .....common.index_scan_inputs import CAND_POOL, query_groups
 from .....common.indexer_qw import KERNEL_IDS, index_cache_basis, require_index_cache_basis, scan_inputs
+from .....common.peer_binding import Region
+from .....common.sparse_attn.fetch import fetch_attention
 from .....operators.c1_compressor import program as compressor
 from .....operators.c1_retrieval.kernels.orchestration.deploy import bind_resident as retrieve
 from .....operators.mla_prolog.kernels.orchestration.deploy import norm_source
-from .....operators.sparse_attn.kernels.orchestration.deploy import bind_chained as sparse_attention
 from ....index_project import project, projection_inputs
 from ....l0_swa.kernels.orchestration.deploy import index_projection
 from ....l0_swa.program import create_binding, input_window, output_ffn
@@ -50,72 +49,47 @@ def _attention_endpoints(stage, device_ids):
     )
 
 
-def _transfer(binding, name, edges):
+def gen_cand_pool(binding, candidate_blocks, *, live):
+    """Gather one complete candidate header onto each scan Core."""
     memories = require_die(binding.worker, binding.device_ids)
-    plan = tensor_transfer.prepare(
-        binding.worker, edges, memories, global_offset=binding.next_global_offset, device_ids=binding.device_ids
+    offset = binding.offset("cand_pool", 48 * MIB)
+    pool, regions, receivers = {}, [], {}
+    nbytes = CAND_POOL * 4
+    for group in query_groups(3):
+        root = group[0]
+        source = candidate_blocks[root]
+        if source.nbytes != nbytes or (source.child, source.core) != divmod(root, 30):
+            raise ValueError("candidate header must reside on its complete scan root")
+        base = memories[source.child].get_base_addr(coreid=source.core)
+        start = source.address.base - base.base
+        regions.append(Region(root, start, source))
+        for owner in group:
+            child, core = divmod(owner, 30)
+            address = memories[child].get_base_addr(coreid=core) + offset
+            destination = tensor_transfer.Endpoint(address, nbytes, child, core, binding.device_ids[child])
+            pool[owner] = destination
+            receivers[owner] = (owner, destination, destination, ((root, start, 0, nbytes),))
+
+    host_binding.validate(memories, binding.device_ids, live=live, writes=pool.items())
+    plan = exchange.prepare_regions(
+        binding.worker,
+        regions,
+        [receivers[owner] for owner in range(CORES)],
+        memories,
+        members=CORES,
+        device_ids=binding.device_ids,
+        global_offset=binding.next_global_offset,
+        kernel_id=120,
     )
-    handles = binding.built["front"]["transfers"].register(binding.worker, plan.counts)
-    config = binding.config_for(name)
+    handles = binding.built["retrieve"].exchange.register(binding.worker, plan.counts)
+    config = binding.config_for("gen_cand_pool")
     binding.complete(
         binding.worker.submit(lambda orch, _args, _config: plan.launch(orch, handles, config)),
         registrations=tuple(handles.values()),
     )
-    binding.stages[name] = plan
+    binding.stages["gen_cand_pool"] = plan
     binding.next_global_offset = plan.next_global_offset
-    return plan
-
-
-def _attention_inputs(binding, front, selected, main, sparse):
-    memories = require_die(binding.worker, binding.device_ids)
-    inputs, workspaces, edges = {}, {}, []
-    live, writes = [], []
-    uploads = []
-    for token in range(8):
-        for half in range(2):
-            for lane in range(5):
-                key = token, half, lane
-                child = token // 2
-                core = 6 * lane + 3 * (token % 2) + half
-                owner = 30 * child + core
-                base = memories[child].get_base_addr(coreid=core)
-                local = base + binding.offset("attention_selection", 48 * MIB)
-                selection = tensor_transfer.Endpoint(local, 2052, child, core, binding.device_ids[child])
-                source = selected.output_addresses["selected_positions"][LI_GROUPS[token][0]]
-                edges.append(tensor_transfer.Edge(source, selection))
-                sink = np.asarray(sparse["sink"], "<f4")[32 * half : 32 * (half + 1)]
-                visible = np.asarray(sparse["visible"], "<i4")[token]
-                pages = np.asarray(main["table"], "<u4")
-                for name, offset, payload in (("sink", 4096, sink), ("visible", 4224, visible), ("pages", 5120, pages)):
-                    endpoint = tensor_transfer.Endpoint(
-                        local + offset, payload.nbytes, child, core, binding.device_ids[child]
-                    )
-                    writes.append((f"{name}{key}", endpoint))
-                    uploads.append((endpoint.address, payload.tobytes()))
-                for name in ("query", "window"):
-                    live.append((f"{name}{key}", front.outputs[name][owner]))
-                live.append((f"selection{key}", source))
-                writes.append((f"selection{key}", selection))
-                workspaces[key] = base + binding.offset("attention", 40 * MIB)
-                inputs[key] = dict(
-                    query=front.outputs["query"][owner].tensor(shapes=(32, 512), dtype=DataType.BFLOAT16),
-                    query_compact=True,
-                    chained=True,
-                    window=front.outputs["window"][owner].tensor(shapes=(256, 544)),
-                    sink=(local + 4096).tensor(shapes=(32,), dtype=DataType.FLOAT32),
-                    selection=selection.tensor(shapes=(513,), dtype=DataType.INT32),
-                    visible=(local + 4224).tensor(shapes=visible.shape, dtype=DataType.INT32),
-                    pages=(local + 5120).tensor(shapes=pages.shape, dtype=DataType.UINT32),
-                    cache=main["pool"]["home_tensors"][child],
-                    has_selection=2,
-                    page_count=len(pages),
-                    cache_rows=main["pool"]["shape"][0],
-                )
-    host_binding.validate(memories, binding.device_ids, live=live, writes=writes)
-    for address, payload in uploads:
-        upload(binding.worker, address, payload)
-    _transfer(binding, "indexed_attention.selection", edges)
-    return inputs, workspaces
+    return pool
 
 
 def index_and_retrieve(binding, inputs, sparse, k_source, main_cache, index_cache):
@@ -153,16 +127,48 @@ def index_and_retrieve(binding, inputs, sparse, k_source, main_cache, index_cach
     )
     binding.stages["retrieve"] = selected
     binding.next_global_offset = selected.next_global_offset
-    fields, workspaces = _attention_inputs(binding, front, selected, main_cache, sparse)
-    attended = sparse_attention(
-        binding.worker, fields, workspaces=workspaces, device_ids=binding.device_ids, online=True
+    live = []
+    for name in ("x", "coefficients", "rotation", "query", "window"):
+        live.extend((f"{name}[{owner}]", endpoint) for owner, endpoint in front.outputs[name].items())
+    for name in ("candidate_blocks", "selected_positions"):
+        live.extend((f"{name}[{owner}]", endpoint) for owner, endpoint in selected.output_addresses[name].items())
+    live.extend((f"selection_fa{key}", endpoint) for key, endpoint in selected.outputs["selection_fa"].items())
+    for name in ("split_k", "split_s", "combined_k", "split_pages", "combined_pages"):
+        live.extend((f"{name}[{owner}]", endpoint) for owner, endpoint in index_cache[name]["endpoints"].items())
+    live.extend((f"main_pages[{owner}]", endpoint) for owner, endpoint in main_cache["pages"]["endpoints"].items())
+    binding.outputs["cand_pool"] = gen_cand_pool(binding, selected.output_addresses["candidate_blocks"], live=live)
+    live.extend((f"cand_pool[{owner}]", endpoint) for owner, endpoint in binding.outputs["cand_pool"].items())
+    cache = {}
+    for token, group in enumerate(query_groups(2)):
+        for stripe, owner in enumerate(group):
+            half, lane = divmod(stripe, 5)
+            cache[token, half, lane] = dict(
+                query=front.outputs["query"][owner], window=front.outputs["window"][owner], query_compact=True
+            )
+    pool = main_cache["pool"]
+    attended = fetch_attention(
+        binding.worker,
+        dict(
+            sparse,
+            cache_bindings=cache,
+            pool=pool,
+            pool_binding=pool["home_tensors"],
+            pool_slots=pool["shape"][0],
+            table=main_cache["table"],
+        ),
+        selected.outputs["selection_fa"],
+        device_ids=binding.device_ids,
+        workspace_offset=binding.offset("attention", 40 * MIB),
+        extra_live=live,
+        global_offset=binding.next_global_offset,
     )
-    handle = binding.worker.register(binding.built["indexed_attention"])
+    handles = binding.built["indexed_attention"].register(binding.worker, attended)
     config = binding.config_for("indexed_attention")
     binding.complete(
-        binding.worker.submit(lambda orch, _args, _config: attended.launch(orch, handle, config)),
-        registrations=(handle,),
+        binding.worker.submit(lambda orch, _args, _config: attended.launch(orch, handles, config)),
+        registrations=(handles["fetch"], handles["attention"]),
     )
+    binding.next_global_offset = attended.next_global_offset
     binding.stages["indexed_attention"] = attended
     return selected, _attention_endpoints(attended, binding.device_ids)
 
@@ -290,6 +296,5 @@ def deploy(  # noqa: PLR0913
     binding.outputs["selected_records"] = tuple(
         selected.output_addresses["selected_positions"][g[0]] for g in LI_GROUPS
     )
-    binding.outputs["candidate_records"] = tuple(selected.output_addresses["candidate_blocks"][g[0]] for g in LI_GROUPS)
     binding.outputs["provenance"] = inputs.get("incoming", {}).get("provenance", [])
     return binding

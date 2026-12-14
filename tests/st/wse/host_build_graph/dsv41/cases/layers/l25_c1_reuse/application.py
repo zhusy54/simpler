@@ -12,7 +12,7 @@
 from ....common.deployment import EXPERT_UP, FA_GROUPS, balanced_expert_placement
 from ....layers.l25_c1_reuse.program import build
 from ....layers.l25_c1_reuse.program import deploy as deploy_component
-from ...common.layer_outputs import assemble
+from ...common.layer_outputs import assemble, validate_c1_layout
 from . import golden
 
 INTERFACE_VERSION = 2
@@ -71,36 +71,22 @@ def validate_records(records, expected, devices):
     placement = output_placement(owners, devices)
     if records.keys() != owners.keys() or expected.keys() != owners.keys():
         raise ValueError("L25 output names differ from the declared layout")
-    physical = set()
+    physical = {}
     for name, ranks in owners.items():
         output = records[name]
         value = expected[name]
         dtype = "bf16" if name.endswith("_result") else value.dtype.str
-        nbytes = value[0].size * (2 if dtype == "bf16" else value.itemsize)
+        validate_c1_layout(name, output, value, dtype, physical)
         if output["reference"] != f"reference/{name}.npy" or len(value) != len(ranks):
             raise ValueError(f"{name}: invalid L25 reference or replica count")
-        for rank, location, source, entry in zip(
-            ranks, placement[name], output.get("layout", ()), output["owners"], strict=True
-        ):
-            address = source["address"]
-            key = source["identity"], address
-            if key in physical:
-                raise ValueError(f"{name}[{rank}]: repeated L25 physical output endpoint")
-            physical.add(key)
-            relative = address - source["base"]
+        for rank, location, entry in zip(ranks, placement[name], output["owners"], strict=True):
             if (entry["child"], entry["core"], entry["device_id"]) != location or entry["owner"] != rank:
                 raise ValueError(f"{name}[{rank}]: L25 physical owner differs")
             if (
                 entry["file"] != f"actual/{name}-{rank}.bin"
                 or entry["shape"] != list(value.shape[1:])
                 or entry["storage_dtype"] != dtype
-                or entry["bytes"] != nbytes
                 or entry["address_space"] != "sram"
-                or entry["address"] != address
-                or entry["backing_identity"] != source["identity"]
-                or source["base"] <= 0
-                or relative < 0
-                or nbytes > source["size"] - relative
             ):
                 raise ValueError(f"{name}[{rank}]: L25 physical output binding differs")
 

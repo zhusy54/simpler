@@ -17,8 +17,9 @@ from simpler.task_interface import CallConfig
 
 from ....common.host_binding import same_span
 from ....common.tensor_transfer import Endpoint
-from ...common.layer_outputs import collect, tail_fields
+from ...common.layer_outputs import collect, tail_fields, verify_c1_fetch
 from ...common.native_predecessor import export_layer, target_fingerprint
+from ...common.task_barrier import check_layer
 from . import application, golden
 
 
@@ -93,6 +94,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         pto_isa_root=pto_isa_root,
         device_ids=device_ids,
     )
+    check_layer(binding, 25)
     references = binding.layer_contract["final_references"]
     expected = golden.load_device_reference(references["window"])
     specs = fields(binding, expected)
@@ -105,9 +107,8 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         gate=binding.stages["gate"].verify(worker),
         ffn=binding.stages["ffn"].verify(worker),
     )
-    for stage in ("retrieve", "reindex", "c1_reuse_fa"):
-        if stage in binding.stages:
-            routes[stage] = binding.stages[stage].verify(worker)
+    routes["c1_reuse_fa"] = binding.stages["c1_reuse_fa"].verify(worker)
+    verify_c1_fetch(binding, 25, None, inputs.incoming["pool"], inputs.incoming["table"])
     evidence = dict(
         case=case,
         routes=routes,

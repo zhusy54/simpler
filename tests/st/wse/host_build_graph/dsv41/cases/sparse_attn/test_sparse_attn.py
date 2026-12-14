@@ -39,7 +39,7 @@ def test_sparse_attn(case, tmp_path, st_platform, st_device_ids, sparse_attn_pro
     assert sparse_attn_profile["hardware"]["core_count"] == 30
     assert sparse_attn_profile["hardware"]["pe_per_core"] == 4
     device_ids = tuple(st_device_ids)
-    program = build_program(tmp_path / "build")
+    program = build_program(tmp_path / "build", chained=False)
     worker = Worker(
         level=3, platform=st_platform, runtime="host_build_graph", device_ids=st_device_ids, num_sub_workers=0
     )

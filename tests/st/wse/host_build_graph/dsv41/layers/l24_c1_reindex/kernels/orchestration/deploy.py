@@ -43,7 +43,7 @@ def deploy(  # noqa: PLR0912
     inputs = vars(inputs) if not isinstance(inputs, dict) else inputs
     incoming = inputs["incoming"]
     require_index_cache_basis(incoming.get("index_cache_basis"), inputs["options"])
-    resident_fields = ("pool_binding", "combined_sources", "candidate_records", "selection_fa", "selection_sources")
+    resident_fields = ("pool_binding", "combined_sources", "cand_pool", "page_bindings")
     completion = incoming.get("completion")
     if any(name in incoming for name in resident_fields) and not isinstance(completion, RunHandle):
         raise ValueError("resident layer predecessors require their actual native whole-run completion")
@@ -96,7 +96,6 @@ def deploy(  # noqa: PLR0912
         ratio=opts["index_ratio"],
         start=opts["index_start"],
         history=inputs["index"]["history"],
-        publish_selection_fa=inputs.get("publish_selection_fa", False),
         pool=incoming["pool"],
         table=incoming["table"],
         combined_pages=incoming["combined_pages"],
@@ -113,8 +112,8 @@ def deploy(  # noqa: PLR0912
         sparse["combined_sources"] = incoming["combined_sources"]
     else:
         sparse["combined"] = incoming["combined"]
-    if "candidate_records" in incoming:
-        sparse["candidate_records"] = incoming["candidate_records"]
+    if "cand_pool" in incoming:
+        sparse["cand_pool"] = incoming["cand_pool"]
     else:
         sparse["blocks"] = [row[:n] for row, n in zip(incoming["candidates"], incoming["lengths"], strict=True)]
     for name in ("pool_binding", "pool_slots", "page_bindings", "page_count"):
@@ -155,8 +154,7 @@ def deploy(  # noqa: PLR0912
     )
     binding.outputs["selected_positions"] = attention.outputs["selected_positions"]
     binding.outputs["selected_records"] = tuple(attention.selected[g[0]] for g in LI_GROUPS)
-    if inputs.get("publish_selection_fa", False):
-        binding.outputs["selection_fa"] = attention.outputs["selection_fa"]
+    binding.outputs["selection_fa"] = attention.outputs["selection_fa"]
     binding.outputs["window"] = tuple(cache.outputs["window"][r] for r in sorted(cache.outputs["window"]))
     binding.outputs["provenance"] = incoming.get("provenance", [])
     return binding

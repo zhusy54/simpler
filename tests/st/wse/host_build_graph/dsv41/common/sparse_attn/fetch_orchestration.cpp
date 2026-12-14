@@ -11,7 +11,7 @@
 #include "orchestration_api.h"
 #include <vector>
 extern "C" OrchestrationConfig aicpu_orchestration_config(const ChipTaskArgs &) {
-    return {.expected_arg_count = 20 * 8 + 2};
+    return {.expected_arg_count = 20 * 6 + 2};
 }
 extern "C" void aicpu_orchestration_entry(const ChipTaskArgs &args) {
     std::vector<CoreTaskArgs> blocks(20);
@@ -21,9 +21,9 @@ extern "C" void aicpu_orchestration_entry(const ChipTaskArgs &args) {
         for (unsigned half = 0; half < 2; ++half)
             for (unsigned lane = 0; lane < 5; ++lane) {
                 const auto i = 10 * token + 5 * half + lane;
-                for (unsigned field = 0; field < 8; ++field) {
-                    if (field >= 3 && field <= 5) blocks[i].add_inout(args.tensor(8 * i + field).ref());
-                    else blocks[i].add_input(args.tensor(8 * i + field).ref());
+                for (unsigned field = 0; field < 6; ++field) {
+                    if (field >= 2 && field <= 3) blocks[i].add_inout(args.tensor(6 * i + field).ref());
+                    else blocks[i].add_input(args.tensor(6 * i + field).ref());
                 }
                 blocks[i].add_scalar(args.scalar<uint64_t>(0), args.scalar<uint64_t>(1));
                 launch.placement.emplace_back(6 * lane + 3 * token + half);

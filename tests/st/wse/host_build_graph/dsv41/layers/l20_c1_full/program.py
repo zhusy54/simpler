@@ -12,9 +12,9 @@
 from pathlib import Path
 
 from ...common.indexer_build import add_qw
+from ...common.sparse_attn import fetch as attention
 from ...operators.c1_compressor import program as compressor
 from ...operators.c1_retrieval import program as retrieve
-from ...operators.sparse_attn import program as attention
 from ..l0_swa.program import build as base_build
 from .kernels.orchestration.deploy import deploy
 
@@ -57,8 +57,7 @@ def resident_outputs(binding):
         combined_sources=tuple(index["combined_k"]["endpoints"][r] for r in range(8)),
         combined_pages=index["combined_table"],
         index_cache_basis=binding.layer_contract["index_cache_basis"],
-        candidate_records=binding.outputs["candidate_records"],
-        selection_sources=binding.outputs["selected_records"],
+        cand_pool=binding.outputs["cand_pool"],
         completion=binding.completion,
         global_high_watermark=high_watermark,
         provenance=binding.outputs["provenance"],

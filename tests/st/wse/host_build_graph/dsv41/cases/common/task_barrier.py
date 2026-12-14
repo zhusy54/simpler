@@ -177,6 +177,7 @@ def check_layer(binding, layer, *, combine=False):
                 stage("attention", attention),
             ]
         )
+    fetch_attention = (("fetch", attention), ("attention", attention))
     if layer == 20:
         _ordered(
             [
@@ -184,12 +185,15 @@ def check_layer(binding, layer, *, combine=False):
                 projection,
                 delivery,
                 stage("retrieve", full),
-                stage("indexed_attention.selection", attention),
-                stage("indexed_attention", attention),
+                stage("gen_cand_pool", full),
+                _sequence(Path(binding.capture_prefix + "-indexed_attention"), devices, fetch_attention),
             ]
         )
     if layer == 24:
-        _ordered([projection, delivery, stage("reindex", full)])
+        scan = _sequence(Path(binding.capture_prefix + "-reindex"), devices, (("scan", full), *fetch_attention))
+        _ordered([projection, delivery, scan])
+    if layer == 25:
+        _sequence(Path(binding.capture_prefix + "-c1_reuse_fa"), devices, fetch_attention)
     if combine:
         _ordered([stage("ffn", full), stage("combine", dense)])
         for name in ("x", "pre_mix"):

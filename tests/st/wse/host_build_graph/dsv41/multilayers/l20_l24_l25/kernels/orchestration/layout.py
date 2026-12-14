@@ -33,9 +33,9 @@ STAGE_BYTES = {
         "weights": 85504,
         "k": 256 * 1024,
         "scan": 64,
-        "retrieve": 248832,
-        "attention": 467840,
-        "attention_selection": 5128,
+        "retrieve": 1024**2,
+        "cand_pool": 8196,
+        "attention": 1024**2,
         "split_k": 8192,
         "split_s": 512,
         "combined_k": 8704,
@@ -55,7 +55,7 @@ STAGE_BYTES = {
         "q": 2 * 1024**2,
         "weights": 85504,
         "scan": 64,
-        "attention": 4241728,
+        "attention": 5 * 1024**2,
     },
     25: {
         "front": 6291456,
@@ -65,7 +65,7 @@ STAGE_BYTES = {
         "gate": 411560,
         "ffn": 2141504,
         "combine": 28728,
-        "attention": 512256,
+        "attention": 1024**2,
     },
 }
 

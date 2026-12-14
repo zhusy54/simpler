@@ -13,6 +13,7 @@
 #include "intrinsic.h"
 #include "../../../../common/exchange/indexed_rows.h"
 #include "../../../../common/linx_core_context.h"
+#include "../../../../common/selection_fa.h"
 #include "../orchestration/layout.h"
 #include "top_indices.h"
 namespace {
@@ -34,7 +35,7 @@ void prepare_scan_history(
     if (!pe) *scan_n = count;
     for (unsigned i = pe; i < count; i += 4) {
         unsigned block = input[1 + lo + i];
-        if (8 * block >= visible_limit) __builtin_trap();
+        if (block >= (visible_limit + 7) / 8 || block / 16 >= page_count) __builtin_trap();
         scan_blocks[i] = block;
         auto *pages = combined_pages;
         unsigned p = 16 * pages[block / 16] + block % 16;
@@ -217,6 +218,9 @@ extern "C" void scan_and_select(int64_t *args) {
         block.sync();
         merge_scan_summaries(stripe, pe, local_k, selected, received);
     }
+    const uint64_t root_address = summary_bases[0] + selected_offset(padded, local_k) - summary_offset(padded);
+    const uint64_t output = stripe ? received_offset(padded, local_k) : workspace_bytes(padded, local_k);
+    dsv41::publish_selection_fa(lane, block, pe, root_address, stripe < 10 ? arena + output : nullptr);
 }
 extern "C" void kernel_entry(int64_t *args) {
     operator_linx::invoke(args, [&] {

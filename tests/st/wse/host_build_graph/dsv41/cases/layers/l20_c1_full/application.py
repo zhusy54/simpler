@@ -9,6 +9,9 @@
 
 """Original full layer comparison and native public build/deploy entry."""
 
+import numpy as np
+
+from ....common.deployment import LI_GROUPS
 from ....layers.l20_c1_full.program import build, deploy
 from . import golden
 
@@ -28,10 +31,24 @@ HANDOFF_EXACT = (
 )
 
 
+def candidate_pool(headers):
+    if headers.shape != (8, 1, 8196) or headers.dtype != np.uint8:
+        raise ValueError("expected eight complete candidate headers")
+    expected = np.empty((120, *headers.shape[1:]), dtype=headers.dtype)
+    for group, row in zip(LI_GROUPS, headers, strict=True):
+        expected[list(group)] = row
+    return expected
+
+
+def compare_candidate_pool(actual, headers, compare):
+    compare(actual, candidate_pool(headers))
+
+
 def example(case, run, compare):
     inputs = golden.make_inputs(case)
     expected = golden.reference(inputs)
     actual = run(inputs)
+    compare_candidate_pool(actual["cand_pool"], expected["candidate_blocks"], compare)
     for name, value in expected.items():
         if name in HANDOFF_EXACT:
             compare(actual[name], value)

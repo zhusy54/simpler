@@ -1,6 +1,6 @@
 # l24_c1_reindex
 
-The kernel-lib contract is `3ce84d595843113fc72aaddb877700b474ba7b99`. The L25 fixture runs the full native predecessor and its original golden checks.
+The kernel-lib contract is `7ac79f42060231d9b320d50587ae83337497b235`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
@@ -10,6 +10,12 @@ L24 checks the inherited `index_cache_basis` before starting its frontend.
 The 120 scan Cores read Q locally with a token stride of 2176 bytes.
 After Q and Weights complete, a gather distributes a BF16 [1,32] weight row
 to each receiver. Scan 75 consumes those rows and the L20 combined pages.
+The file-backed case rebuilds 15 local candidate headers per token from
+the eight validated roots. In the resident case, all 120 scan Cores read
+the actual L20 `cand_pool` addresses directly. Each query root distributes
+its I32[513] selection inside Scan. Fetch 56 uses the local headers and
+passes records and lengths to Attention 134. L25 in the resident case
+retains the same 80 headers through its own Fetch.
 
 The following is the device end-state view for `l24_c1_reindex`. Shapes include the capacity and padding actually observed in this case.
 
