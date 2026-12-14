@@ -157,7 +157,7 @@ def _prepare(binding, module, name, inputs):
     return stage.resident_outputs(binding.completion)
 
 
-def output_ffn(binding, inputs):
+def output_ffn(binding, inputs, *, observe_dispatch=False):
     opts, front = inputs["options"], inputs["front"]
     encoded = _prepare(
         binding,
@@ -247,6 +247,9 @@ def output_ffn(binding, inputs):
     )
     for slot, members in enumerate(EXPERT_UP):
         binding.outputs[f"slot{slot}_count"] = tuple(views["slot_count"][rank] for rank in members)
+        if observe_dispatch:
+            for field in ("expert_input_q", "expert_input_s"):
+                binding.outputs[f"slot{slot}_{field}"] = tuple(views[field][rank] for rank in members)
         if slot == 3:
             continue
         root = members[0]

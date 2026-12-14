@@ -20,6 +20,28 @@ from ...common.deployment import EXPERT_UP
 from .native_validation import read
 
 
+class ReferencedShards(dict):
+    """Logical block views with the reference bound at scene preparation."""
+
+    def __init__(self, shards, reference):
+        super().__init__(shards)
+        self.reference = reference
+
+
+def assemble(actual, owners, final_references):
+    """Restore the logical block axis without discarding any replicas."""
+    if actual.keys() != owners.keys() or not final_references.keys() <= actual.keys():
+        raise ValueError("missing or unexpected layer output")
+    logical = {}
+    for name, values in actual.items():
+        blocks = dict(zip(owners[name], values, strict=True))
+        if len(blocks) != len(values):
+            raise ValueError(f"duplicate logical block for {name}")
+        ordered = {owner: blocks[owner] for owner in sorted(blocks)}
+        logical[name] = ReferencedShards(ordered, final_references[name]) if name in final_references else ordered
+    return logical
+
+
 def tail_fields(binding, expected):
     """Enumerate actual terminal SRAM views in original logical output order."""
     gate, ffn = binding.stages["gate"], binding.stages["ffn"]
@@ -44,6 +66,9 @@ def tail_fields(binding, expected):
             elif suffix == "count":
                 owners = list(EXPERT_UP[slot])
                 endpoints = tuple(gate.fields["count"][r] for r in owners)
+            elif suffix in ("expert_input_q", "expert_input_s"):
+                owners = list(EXPERT_UP[slot])
+                endpoints = tuple(gate.fields[suffix.removeprefix("expert_")][r] for r in owners)
             elif suffix == "map":
                 owners = [root]
                 endpoints = (gate.fields["map"][root],)

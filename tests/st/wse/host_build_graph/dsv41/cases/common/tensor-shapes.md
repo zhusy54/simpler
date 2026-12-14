@@ -32,7 +32,7 @@ The source deployment uses 4 reticles × 30 Cores, with 4 PEs per Core. Each ent
 - [l0_swa](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l0_swa/tensor-shapes.md)
 - [l20_c1_full](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l20_c1_full/tensor-shapes.md)
 - [l24_c1_reindex](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l24_c1_reindex/tensor-shapes.md)
-- [l25_c1_reuse](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l25_c1_reuse/tensor-shapes.md)
+- [l25_c1_reuse](https://github.com/zhusy54/wse-kernel-lib/blob/ed99e05bfe42c985cd0ffe0b8bb44bb59f88b34c/examples/dsv41/layers/l25_c1_reuse/tensor-shapes.md)
 - [l2_c2_full](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l2_c2_full/tensor-shapes.md)
 - [l3_c2_reuse](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/l3_c2_reuse/tensor-shapes.md)
 - [lm_head](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/layers/lm_head/tensor-shapes.md)

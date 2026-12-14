@@ -35,6 +35,7 @@ def deploy(  # noqa: PLR0912
     config=None,
     pto_isa_root=None,
     stage_offsets=None,
+    observe_dispatch=False,
 ):
     inputs = vars(inputs) if not isinstance(inputs, dict) else inputs
     incoming = inputs["incoming"]
@@ -137,6 +138,7 @@ def deploy(  # noqa: PLR0912
                 for half in range(2)
             ),
         ),
+        observe_dispatch=observe_dispatch,
     )
     binding.outputs["window"] = tuple(cache.outputs["window"][r] for r in sorted(cache.outputs["window"]))
     binding.outputs["provenance"] = incoming.get("provenance", [])

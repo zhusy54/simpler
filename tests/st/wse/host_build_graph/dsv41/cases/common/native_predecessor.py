@@ -19,7 +19,7 @@ import numpy as np
 
 from .layer_outputs import check
 
-SOURCE_REVISION = "905c503cf3446ca451de3b11add676dc61c4757e"
+SOURCE_REVISION = "ed99e05bfe42c985cd0ffe0b8bb44bb59f88b34c"
 BACKEND = "simpler-native-wsesim-layer-v1"
 
 
@@ -47,6 +47,37 @@ def _decode(raw, dtype, shape):
     else:
         values = np.frombuffer(raw, dtype)
     return values.reshape(shape)
+
+
+def _compare(layer, case, actual, expected, records, references):
+    if layer == 25:
+        from ..layers.l25_c1_reuse.application import compare_outputs  # noqa: PLC0415
+
+        owners = {name: [entry["owner"] for entry in record["owners"]] for name, record in records.items()}
+        return compare_outputs(case, actual, expected, owners, references)
+    if references:
+        raise ValueError("unexpected bound references for layer")
+    return check(actual, expected)
+
+
+def _validate_records(layer, records, expected, topology):
+    if layer == 25:
+        from ..layers.l25_c1_reuse.application import validate_records  # noqa: PLC0415
+
+        validate_records(records, expected, tuple(device["device_id"] for device in topology))
+
+
+def _archive_references(final_references, payloads):
+    references = {}
+    for name, reference in final_references.items():
+        contents = Path(reference["file"]).read_bytes()
+        digest = hashlib.sha256(contents).hexdigest()
+        if digest != reference["sha256"]:
+            raise ValueError(f"{name} reference digest mismatch")
+        filename = f"reference/{name}-{digest}.npz"
+        references[name] = dict(file=filename, sha256=digest)
+        payloads[filename] = contents
+    return references
 
 
 def export_layer(
@@ -125,10 +156,14 @@ def export_layer(
                 )
             )
         actual[name] = np.stack(observed)
-        records[name] = dict(owners=entries, reference=f"reference/{name}.npy")
-    checks = check(actual, expected)
-    if any(not result["passed"] for result in checks.values()):
+        layout = {"layout": field["layout"]} if "layout" in field else {}
+        records[name] = dict(owners=entries, reference=f"reference/{name}.npy", **layout)
+    _validate_records(layer, records, expected, topology)
+    final_references = {name: field["final_reference"] for name, field in fields.items() if "final_reference" in field}
+    checks = _compare(layer, case, actual, expected, records, final_references)
+    if checks.keys() != records.keys() or any(not result["passed"] for result in checks.values()):
         raise ValueError("native predecessor requires every complete original golden check to PASS")
+    references = _archive_references(final_references, payloads)
     root.mkdir(parents=True)
     (root / "actual").mkdir()
     (root / "reference").mkdir()
@@ -149,6 +184,7 @@ def export_layer(
         profile=profile,
         outputs=records,
         comparisons=checks,
+        final_references=references,
         provenance=list(provenance),
     )
     (root / "native-layer.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -205,9 +241,18 @@ class NativeProducer:
             if sha(ref) != output["reference_sha256"]:
                 raise ValueError("native predecessor reference changed")
             expected[name] = np.load(ref, allow_pickle=False)
+        _validate_records(layer, meta["outputs"], expected, topology)
+        files = set()
+        for name, output in meta["outputs"].items():
             values = []
             for entry in output["owners"]:
                 path = self._file(entry["file"])
+                if layer == 25:
+                    stat = path.stat()
+                    identity = stat.st_dev, stat.st_ino
+                    if identity in files:
+                        raise ValueError("native predecessor reuses an output file")
+                    files.add(identity)
                 payload = path.read_bytes()
                 if len(payload) != entry["bytes"] or sha(path) != entry["sha256"]:
                     raise ValueError("native predecessor actual output changed")
@@ -215,7 +260,10 @@ class NativeProducer:
                     raise ValueError("native predecessor output physical owner differs")
                 values.append(_decode(payload, entry["storage_dtype"], entry["shape"]))
             actual[name] = np.stack(values)
-        checks = check(actual, expected)
+        references = {
+            name: dict(ref, file=str(self._file(ref["file"]))) for name, ref in meta["final_references"].items()
+        }
+        checks = _compare(layer, meta["case"], actual, expected, meta["outputs"], references)
         if checks != meta["comparisons"] or any(not v["passed"] for v in checks.values()):
             raise ValueError("native predecessor numerical evidence differs")
         self.meta = dict(dsv41_layer=layer, predecessor_outputs=meta["provenance"])
