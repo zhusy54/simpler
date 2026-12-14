@@ -28,6 +28,7 @@ def make_inputs(case):
     incoming.update(
         candidates=candidates,
         lengths=counts,
+        index_cache_basis=cache.meta.get("index_cache_basis"),
         combined=[cache.read("combined_k", c, "u1", (-1, 544)) for c in range(8)],
         combined_pages=cache.read("combined_pages", 0, "<u4", (-1,)),
     )

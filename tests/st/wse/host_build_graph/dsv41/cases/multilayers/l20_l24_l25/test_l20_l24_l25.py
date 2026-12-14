@@ -12,9 +12,12 @@
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from tests.st.wse.host_build_graph.dsv41.cases.multilayers.l20_l24_l25.runner import run_with_worker
+from tests.st.wse.host_build_graph.dsv41.layers.l20_c1_full import program as l20
+from tests.st.wse.host_build_graph.dsv41.layers.l24_c1_reindex import program as l24
 
 pytestmark = [
     pytest.mark.platforms(["wsesim"]),
@@ -25,4 +28,27 @@ pytestmark = [
 
 def test_l20_l24_l25(wse_layer_worker, st_device_ids):
     work = Path(os.environ["DSV41_MULTI_WORK"]) / "l20_l24_l25"
-    run_with_worker(wse_layer_worker, "l20_l24_l25", work, pto_isa_root=None, device_ids=st_device_ids)
+    chain, inputs, *_ = run_with_worker(
+        wse_layer_worker, "l20_l24_l25", work, pto_isa_root=None, device_ids=st_device_ids
+    )
+    producer, consumer = chain.layers[20], chain.layers[24]
+    assert consumer.resident_inputs["index_cache_basis"] == producer.layer_contract["index_cache_basis"]
+    options = dict(inputs[20].options)
+    del options["index_history_basis"]
+    with pytest.raises(ValueError, match="index K history"):
+        l20.deploy(
+            wse_layer_worker,
+            dict(vars(inputs[20]), options=options),
+            built=producer.built,
+            build_dir=producer.build_dir,
+            device_ids=st_device_ids,
+        )
+    changed = dict(inputs[24].options, li_hadamard_transpose=np.zeros((128, 128), "<u2"))
+    with pytest.raises(ValueError, match="index K history"):
+        l24.deploy(
+            wse_layer_worker,
+            dict(vars(inputs[24]), options=changed, incoming=consumer.resident_inputs),
+            built=consumer.built,
+            build_dir=consumer.build_dir,
+            device_ids=st_device_ids,
+        )

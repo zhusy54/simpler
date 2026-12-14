@@ -17,7 +17,7 @@ from simpler.task_interface import CallConfig
 
 from .....common import host_binding
 from .....common.deployment import require_die
-from .....common.index_qw import upload
+from .....common.exchange.native import upload
 from .....common.tensor_transfer import Endpoint
 from .....layers.l20_c1_full import program as l20_program
 from .....layers.l24_c1_reindex import program as l24_program
@@ -194,10 +194,19 @@ def deploy(
         raise ValueError("L20 must publish actual resident cache and candidate producers")
 
     config.output_prefix = prefix + "-l24" if prefix else ""
+    l24_options = dict(values[24]["options"])
+    for option in ("li_hadamard_transpose", "index_transform"):
+        if option in values[20]["options"]:
+            l24_options.setdefault(option, values[20]["options"][option])
     l24 = l24_program.deploy(
         worker,
         dict(
-            values[24], publish_layer_output=True, publish_selection_fa=True, resident=_resident(l20), incoming=incoming
+            values[24],
+            options=l24_options,
+            publish_layer_output=True,
+            publish_selection_fa=True,
+            resident=_resident(l20),
+            incoming=incoming,
         ),
         built=built[24],
         build_dir=build_dir / "l24",

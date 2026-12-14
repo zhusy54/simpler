@@ -23,6 +23,8 @@ from tests.st.wse.host_build_graph.dsv41.cases.common.golden.layer_math import u
 from tests.st.wse.host_build_graph.dsv41.cases.common.golden.weights_reference import sum_partials
 from tests.st.wse.host_build_graph.dsv41.cases.k.pipeline_case import make_inputs as k_inputs
 
+K_MEMBERS = (7, 9, 14, 3, 20, 25, 28, 31)
+
 
 def make_inputs(case):
     start = 8 if case == "single_page" else 125
@@ -77,7 +79,10 @@ def reference(inputs):
         scales = np.concatenate((scales, records[:, 64:]))
         bf16_rows = bf16_bits(normalized).view("u1")[:, None, :]
         expected[f"normalized_{batch}"] = bf16_rows
-        expected[f"baseline_norm_{batch}"] = bf16_rows
+        # Publish the actual K operand (including the zero tail), in logical
+        # block order rather than the deliberately permuted split-K rank order.
+        shards = normalized.reshape(8, 8, 64).transpose(1, 0, 2)
+        expected[f"k_input_{batch}"] = np.pad(shards[np.argsort(K_MEMBERS)], ((0, 0), (0, 120), (0, 0)))
         expected[f"records_{batch}"] = records[None]
         expected[f"latest_{batch}"] = np.broadcast_to(records[-1], (1, 16, 68))
     expected["compressed_pool"] = pool[None]

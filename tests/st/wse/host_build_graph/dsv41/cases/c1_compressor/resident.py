@@ -23,6 +23,7 @@ from simpler_setup.tools.wse.group_trace import generate_group_trace
 from tests.st.wse.host_build_graph.dsv41.cases.common import hc_norm
 from tests.st.wse.host_build_graph.dsv41.cases.common.task_barrier import check_compressor
 from tests.st.wse.host_build_graph.dsv41.operators.c1_compressor import program
+from tests.st.wse.host_build_graph.dsv41.operators.c1_compressor.kernels.orchestration import layout as L
 from tests.st.wse.host_build_graph.dsv41.operators.hc_qa import program as hc_program
 
 from . import golden
@@ -103,9 +104,14 @@ def run_resident_case(case, work, *, platform="wsesim", capture=False, device_id
             for batch in range(count):
                 completion = deployment.launch_batch(entry, batch, config=config)
                 completion.wait(timeout=600)
-                rows = deployment.resident_outputs(completion)["compressor_k"]["row_records"]
+                # The non-collect projection is private and reused after the batch fence.
                 actual = np.stack(
-                    [np.frombuffer(_read(worker, row["endpoint"].address, 2048), "<f4").reshape(1, 512) for row in rows]
+                    [
+                        np.frombuffer(
+                            _read(worker, deployment.addresses[row] + L.PARTIAL + row * 2048, 2048), "<f4"
+                        ).reshape(1, 512)
+                        for row in range(8)
+                    ]
                 )
                 suffix = f"_{batch}" if count == 2 else ""
                 compare(actual, expected["latent" + suffix], atol=1e-5, rtol=1e-4, max_nrms=0.008)

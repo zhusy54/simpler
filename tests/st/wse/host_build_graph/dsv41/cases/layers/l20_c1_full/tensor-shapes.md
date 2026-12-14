@@ -1,23 +1,30 @@
 # l20_c1_full
 
-The kernel-lib contract is `b06542787993d48eab2c50700f06ae6680a7eaf6`. The L25 fixture runs the full native predecessor and its original golden checks.
+The kernel-lib contract is `0daa09741e6e3dc8af6109c872d9f2e82e34479e`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
 L20 produces the main KV, split and combined index K, per-query candidate blocks, valid counts, and this layer's TopID. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
-Compressor Task 81 passes the full normalized row to K and writes Bailu according to the main KV page table. K pipeline Task 132 preserves the 68 B record and writes index replicas according to both page tables within the same task. Each Q head consists of a 64 B codeword and a 4 B scale; each query has 32 scaled BF16 weights (64 B in total). The layer invokes `c1_retrieval` for a full scan and obtains both root-core results from the same `c1_retrieval_scan_and_select`; `selected_positions` goes to the `sparse_attn` deployed directly by the layer, while `candidate_blocks` and read-only combined K go to L24.
+Compressor Task 81 passes the full normalized row to K and writes shared home GM according to the main KV page table. K pipeline Task 132 preserves the 68 B record and writes index replicas through a dependent native transfer to all eight owners. Each Q head consists of a 64 B codeword and a 4 B scale; each query has 32 scaled BF16 weights (64 B in total). The layer invokes `c1_retrieval` for a full scan and obtains both root-core results from the same `c1_retrieval_scan_and_select`; `selected_positions` goes to the `sparse_attn` deployed directly by the layer, while `candidate_blocks` and read-only combined K go to L24.
+
+Both Q and K use adjacent RoPE followed by direct MXFP4 RNE by default.
+Nonempty K history must carry the exact `index_cache_basis`. L20 passes
+this tag to L24 alongside the combined pages. Each of eight tokens has
+15 scan Cores. Each Core reads the token's 2176-byte Q record locally and
+gathers one BF16 [1,32] weight row from the single owner. A custom Q
+placement adds a Q transfer for each missing receiver only.
 
 The entire retrieval Run finishes before selection transfer. Each of the eight roots provides one 2052-byte header to ten FA owners. All transfers finish before sparse attention.
 
 The following is the device end-state view for `l20_c1_full`. Shapes include the capacity and padding actually observed in this case.
 
-| End-state tensor | Observed shape per owner | dtype | Physical owner |
-| ---------------- | ------------------------ | ----- | -------------- |
+| End-state tensor | Observed shape per owner | dtype | Logical owner |
+| ---------------- | ------------------------ | ----- | ------------- |
 | `split_k` | `[128, 64]` | u8 | 0–7 |
 | `split_s` | `[128, 4]` | u8 | 0–7 |
 | `combined_k` | `[16, 544]` | u8 | 0–7 |
-| `compressed_pool` | `[256, 320]` | u8 | Bailu |
+| `compressed_pool` | `[256, 320]` | u8 | Shared home GM |
 | `selected_positions` | `[1, 2052]` | u8 | 0, 3, 30, 33, 60, 63, 90, 93 |
 | `candidate_blocks` | `[1, 8196]` | u8 | 0, 3, 30, 33, 60, 63, 90, 93 |
 | `compressed_pages` | `[1, 8]` | u8 | 0 |
@@ -45,7 +52,7 @@ The following is the device end-state view for `l20_c1_full`. Shapes include the
 
 ## Task order and tensor sources
 
-[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [c1_compressor](../../c1_compressor/tensor-shapes.md) → [LI frontend and QLI](../li_frontend/tensor-shapes.md) → [sparse_attn](../../sparse_attn/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
+[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [c1_compressor](../../c1_compressor/tensor-shapes.md) → [Q](../../q/tensor-shapes.md) → [Weights](../../weights/tensor-shapes.md) → [K](../../k/tensor-shapes.md) → [C1 retrieval](../../c1_retrieval/tensor-shapes.md) → [sparse_attn](../../sparse_attn/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
 
 The source layer publishes I32[2049] candidate headers, I32[513] selection headers, split/combined K, the compressed pool, and page tables. Valid counts and IDs share the header. [Address lookup](../../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses)
 
@@ -53,3 +60,10 @@ The source layer publishes I32[2049] candidate headers, I32[513] selection heade
 The current short-history fixture has 8 queries with 9–16 visible positions each, all below 512; the checker independently
 verifies the complete visible set, count, uniqueness, and trailing -1 padding. `candidate_blocks` is still published in ascending block ID
 order. Shared attention directly consumes the device selection order, and terminal numerical tolerances remain unchanged.
+
+The caller can set `attention.pool_offset` in bytes relative to the shared
+GM home window. By default, the pool follows the initial transport
+allocations. An explicit offset does not lower the next free GM address.
+The explicit placement test uses 16 MiB and the four-PE K postprocess build.
+It checks the original layer outputs and the pool tensor bound to every
+attention participant on all four Devices.

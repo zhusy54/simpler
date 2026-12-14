@@ -1,17 +1,20 @@
 # l24_c1_reindex
 
-The kernel-lib contract is `b06542787993d48eab2c50700f06ae6680a7eaf6`. The L25 fixture runs the full native predecessor and its original golden checks.
+The kernel-lib contract is `0daa09741e6e3dc8af6109c872d9f2e82e34479e`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
 L24/28/32/36 consume L20 combined K and candidates for rescoring. L24 records the L20 outputs actually read and publishes the IDs for this run. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
-All 120 readers wait for the complete Q/W group. Its Run finishes before scan inputs move to LI geometry and reindex starts.
+L24 checks the inherited `index_cache_basis` before starting its frontend.
+The 120 scan Cores read Q locally with a token stride of 2176 bytes.
+After Q and Weights complete, a gather distributes a BF16 [1,32] weight row
+to each receiver. Scan 75 consumes those rows and the L20 combined pages.
 
 The following is the device end-state view for `l24_c1_reindex`. Shapes include the capacity and padding actually observed in this case.
 
-| End-state tensor | Observed shape per owner | dtype | Physical owner |
-| ---------------- | ------------------------ | ----- | -------------- |
+| End-state tensor | Observed shape per owner | dtype | Logical owner |
+| ---------------- | ------------------------ | ----- | ------------- |
 | `selected_positions` | `[1, 2052]` | u8 | 0, 3, 30, 33, 60, 63, 90, 93 |
 | `slot0_result` | `[16, 5120]` | bf16 | 0 |
 | `slot1_result` | `[16, 5120]` | bf16 | 30 |
@@ -36,6 +39,6 @@ The following is the device end-state view for `l24_c1_reindex`. Shapes include 
 
 ## Task order and tensor sources
 
-[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [c1_reindex_qw](../../c1_reindex_qw/tensor-shapes.md) → [c1_reindex_fa](../../c1_reindex_fa/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
+[hc_qa](../../hc_qa/tensor-shapes.md) → [qa_norm](../../qa_norm/tensor-shapes.md) → [window_qkv](../../window_qkv/tensor-shapes.md) → [window_cache](../../window_cache/tensor-shapes.md) → [Q](../../q/tensor-shapes.md) → [Weights](../../weights/tensor-shapes.md) → [c1_reindex_fa](../../c1_reindex_fa/tensor-shapes.md) → [wo_input](../../wo_input/tensor-shapes.md) → [wo_projection](../../wo_projection/tensor-shapes.md) → [hc_ffn](../../hc_ffn/tensor-shapes.md) → [gate](../../gate/tensor-shapes.md) → [ffn](../../ffn/tensor-shapes.md)
 
 L20 candidate headers I32[2049], their valid counts, combined K[block_count,544] from 8 owners, page tables, and the main pool enter L24; this layer rechecks them with local Q/W and publishes new I32[513] selection headers. [Address lookup](../../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses)

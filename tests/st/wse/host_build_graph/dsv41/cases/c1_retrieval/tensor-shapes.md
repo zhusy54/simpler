@@ -14,11 +14,15 @@ Retrieval reads populated index pages and the main KV pool. Each query scans blo
 
 ## Tasks and synchronization
 
+Linked Q binds either a local 2176-byte record with zero stride or an
+eight-row view with a 2176-byte token stride. The local weight row
+contains 32 scaled BF16 values.
+
 For standalone deployment, the Host first prepares read-only pages and rounds scaled FP32 logical weights to BF16, writes them to each query's 15 scanning Cores, and exports them through `scan_weights`. When the caller provides `scan_q`, scanning directly binds the already scaled upstream `scan_weights`. The device executes only `c1_retrieval_scan_and_select` (120 Cores). Each PE directly reads four historical K blocks remotely into its own matrix input buffer for 32 positions. After all four PEs publish scores, four lanes gather each stripe's summary. The root Core waits until all four PEs have gathered summaries before publishing selected positions and candidate blocks. Code midpoint cases are accepted in the [K cases](../k/tensor-shapes.md).
 
 The L20 Compressor writes the main KV pool, while the K pipeline publishes index pages and directly binds the existing 2176 B query record on each Core and 64 B of weights per query. The complete layer explicitly deploys [sparse_attn](../sparse_attn/tensor-shapes.md) after `c1_retrieval_scan_and_select`, consuming positions selected by that same scan and the main pool written by Compressor.
 
-Standalone cases validate device-generated selected positions, candidate blocks, scan weights and attention. Writeback bytes are accepted in the [dedicated C1 cache writeback cases](https://github.com/zhusy54/wse-kernel-lib/blob/905c503cf3446ca451de3b11add676dc61c4757e/examples/dsv41/cases/c1_cache_writeback/tensor-shapes.md). The following final-state views are for `fixed_batch`; shapes include the capacity and padding actually observed by this case.
+Standalone cases validate device-generated selected positions, candidate blocks, scan weights and attention. Writeback bytes are accepted in the [dedicated C1 cache writeback cases](https://github.com/zhusy54/wse-kernel-lib/blob/0daa09741e6e3dc8af6109c872d9f2e82e34479e/examples/dsv41/cases/c1_cache_writeback/tensor-shapes.md). The following final-state views are for `fixed_batch`; shapes include the capacity and padding actually observed by this case.
 
 | Final-state tensor | Observed shape per owner | dtype | Physical owner |
 | ------------------ | ------------------------ | ----- | -------------- |

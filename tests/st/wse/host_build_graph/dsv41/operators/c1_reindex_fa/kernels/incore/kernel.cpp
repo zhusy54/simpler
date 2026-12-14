@@ -19,10 +19,6 @@ namespace {
 using namespace index120;
 using namespace pto;
 using BF = __bf16;
-inline uint16_t rounded(float f) {
-    unsigned b = __builtin_bit_cast(unsigned, f);
-    return (b + 0x7fffu + ((b >> 16) & 1)) >> 16;
-}
 inline float expanded(uint16_t b) { return __builtin_bit_cast(float, uint32_t(b) << 16); }
 using E8 = __fp8_e8m0;
 using F4 = __fp4_e2m1x2;
@@ -49,7 +45,7 @@ void prepare_scan_history(
 }
 void score_scan_stripe(
     unsigned pe, unsigned visible_limit, uint32_t *scan_n, uint32_t *scan_blocks, uint8_t *scan_work,
-    uint8_t *query_data, uint8_t *scan_history, float *weights, float *scan_scores
+    uint8_t *query_data, uint8_t *scan_history, uint16_t *weights, float *scan_scores
 ) {
     unsigned count = *scan_n;
     if (!count) return;
@@ -119,7 +115,7 @@ void score_scan_stripe(
             TCVT(score, rounded_score);
             PredicateTile<Vector> positive;
             TCMPS<CmpMode::GT>(positive, score, 0.0f);
-            const float weight = expanded(rounded(weights[h]));
+            const float weight = expanded(weights[h]);
             TMULS(term, score, weight);
             TADD(sum, total, term);
             TCVT<LINX_RNE>(rounded_sum, sum);
@@ -215,8 +211,8 @@ extern "C" void scan_and_select(int64_t *args) {
     );
     block.sync();
     score_scan_stripe(
-        pe, visible_limit, scan_n, scan_blocks, scan_work, scan_tensor<uint8_t>(args[1]), scan_history,
-        scan_tensor<float>(args[2]), scan_scores
+        pe, visible_limit, scan_n, scan_blocks, scan_work, scan_tensor<uint8_t>(args[1]) + token * meta[23],
+        scan_history, scan_tensor<uint16_t>(args[2]), scan_scores
     );
     block.sync();
     select_scan_stripe(pe, visible_limit, local_k, scan_n, scan_blocks, scan_scores, summary);

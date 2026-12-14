@@ -1,12 +1,12 @@
 # l2_c2_full
 
 The contract comes from original wse-kernel-lib revision
-`a1b286696ed72bc6db07031d87a7c8bb2b36abaf`, matching
+`0daa09741e6e3dc8af6109c872d9f2e82e34479e`, matching
 `examples/dsv41/layers/l2_c2_full/tensor-shapes.md` and `application.py`.
 
 The full die has four Devices, each with 30 Cores and four PEs. Logical
 geometry owner `o` is Device child `o // 30`, Core `o % 30`; physical
-Device IDs come from the selected ordered Device list. Dense Q/W and
+Device IDs come from the selected ordered Device list. Dense weight and
 compressor ranks use child `r % 4`, Core `r // 4`, with actual common
 Tensor transfers at geometry boundaries. Expert placement is the public
 balanced expert contract; roots 0, 30, 60, 90 occupy four different Devices.
@@ -40,18 +40,22 @@ padding come from the original golden rather than reduced diagnostic cases.
 | combined_pages | [1,4] | u8 | 0 |
 | c2_state | [2,64] | fp32 | K64 ranks 0..7, balanced dense placement |
 
-Execution connects native MLA norm and QR to C2 compression and Q/W,
-then transfers actual scan operands to LI geometry, scans actual newly
-published caches, and runs the original paged sparse-attention entry.
-The latent BF16[4,64] shards retain eight-row backing for the native M8
-operand. Carry and compressed records are device outputs. The layer adds
-no host-side payload computation.
+The 80 QA owners publish paired QR payloads and scales. Indexer Q (130)
+reads these shards and writes local 2176-byte records to each token's 15
+scan Cores. Weights (131) reads the 80 normalized X shards and produces
+one BF16 [8,32] matrix. Gather (120) sends one 64-byte weight row to each
+of the 120 Cores. Q remains local at offset `64 + 2176 * token`.
 
-The compressor Run completes before index preparation. The 120 readers wait
-for all Q/W producers. The index Run includes all writes to eight cache replicas
-before scan input redistribution and retrieval. All eight selection roots finish
-before 80 FA owners receive the 2052-byte records and start attention.
-See [task completion](../../common/tensor-shapes.md#task-completion).
+After scan delivery, the K pipeline (132) consumes eight BF16 [4,64]
+Compressor shards. K pads its own input and publishes four valid records
+at logical positions starting at `index_start // 2`. The writeback copies
+4352 bytes in total to the eight split and combined replicas on child zero.
+The default quantization uses adjacent RoPE then MXFP4 RNE. Any nonempty
+history must use the same `index_cache_basis`.
+
+Retrieval starts after every cache write has completed. The eight selection
+roots finish before 80 FA owners receive the 2052-byte headers and start
+attention. See [task completion](../../common/tensor-shapes.md#task-completion).
 
 ## L14 `with_engram`
 

@@ -18,6 +18,7 @@ from simpler.task_interface import DataType, TaskArgs, TensorArgType
 from .....common import host_binding
 from .....common.deployment import LI_GROUPS, coordinate, require_die
 from .....common.exchange import native as exchange
+from .....common.index_scan_inputs import bind_scan_query
 from .....common.tensor_transfer import Endpoint
 from ....sparse_attn.kernels.orchestration.deploy import bind_chained, placement, upload
 from ....sparse_attn.kernels.orchestration.layout import WORKSPACE_BYTES
@@ -495,6 +496,22 @@ class ReindexDeployment:
         )
 
 
+def _scan_sources(inputs, token, stripe, arena):
+    for name in ("scan_q", "scan_weights"):
+        source = inputs[name][token, stripe]
+        if not isinstance(source, Endpoint) or (source.child, source.core, source.device_id) != (
+            arena.child,
+            arena.core,
+            arena.device_id,
+        ):
+            raise ValueError("scan must consume each Q and weight on its own Core")
+        if name == "scan_q":
+            bind_scan_query(source, inputs.get("query_rows", 1))
+        elif source.nbytes != 64:
+            raise ValueError("scan weights require one BF16 [1,32] row")
+        yield f"{name}[{token},{stripe}]", source
+
+
 def _preflight_reindex(inputs, memories, device_ids, workspace_offset, arenas):
     """Check both source scan and fetch stages before either uploads metadata."""
     live, source_writes, internal, scan_writes = [], [], [], []
@@ -521,7 +538,7 @@ def _preflight_reindex(inputs, memories, device_ids, workspace_offset, arenas):
         or any(not isinstance(source, Endpoint) or source.nbytes != 2049 * 4 for source in candidates)
     ):
         raise ValueError("candidate records require eight complete original SRAM headers")
-    scan_bindings = inputs.get("scan_bindings")
+    linked = "scan_q" in inputs
     table_bytes = np.asarray(inputs["combined_pages"], "<u4").size * 4
     for token in range(8):
         root = arenas[token, 0]
@@ -536,8 +553,8 @@ def _preflight_reindex(inputs, memories, device_ids, workspace_offset, arenas):
             arena = arenas[token, stripe]
             scan_writes.append((f"scan_workspace[{token},{stripe}]", arena))
             cursor = arena.nbytes
-            if scan_bindings is None:
-                for name, extent in (("query", 2176), ("weight", 128)):
+            if not linked:
+                for name, extent in (("query", 2176), ("weight", 64)):
                     scan_writes.append(
                         (
                             f"{name}[{token},{stripe}]",
@@ -552,15 +569,7 @@ def _preflight_reindex(inputs, memories, device_ids, workspace_offset, arenas):
                     )
                     cursor += (extent + 63) // 64 * 64
             else:
-                for name, tensor in zip(("query", "weight"), scan_bindings[token, stripe], strict=True):
-                    source = host_binding.tensor_endpoint(
-                        tensor,
-                        memories[arena.child],
-                        child=arena.child,
-                        core=arena.core,
-                        device_id=arena.device_id,
-                    )
-                    live.append((f"{name}[{token},{stripe}]", source))
+                live.extend(_scan_sources(inputs, token, stripe, arena))
             for name, extent in (
                 ("combined_pages", table_bytes),
                 ("candidate_inbox", 2049 * 4),
@@ -667,7 +676,8 @@ def deploy(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0, global_
     )
     global_offset = publication.next_global_offset
     table = np.asarray(inputs["combined_pages"], "<u4").ravel()
-    scan_bindings = inputs.get("scan_bindings")
+    linked = "scan_q" in inputs
+    rows = inputs.get("query_rows", 1)
     tasks = []
     receivers = []
     observations = []
@@ -702,20 +712,25 @@ def deploy(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0, global_
                     device_ids[child],
                 )
                 metadata[8:23] = [arenas[token, s].address.base + summary_offset(padded) for s in range(15)]
+                if linked:
+                    metadata[23] = bind_scan_query(inputs["scan_q"][token, stripe], rows)
                 upload(worker, arena.address, metadata)
                 prefix = np.arange(16, dtype="<u4") * words * 4
                 upload(worker, arena.address + prefix_offset(padded, local_k), prefix)
-                if scan_bindings is None:
+                if not linked:
                     query, _ = alloc(
                         np.asarray(inputs["query"], "u1").reshape(8, 2176)[token],
                         DataType.UINT8,
                     )
                     weight, _ = alloc(
-                        np.asarray(inputs["weight"], "<f4").reshape(8, 32)[token],
-                        DataType.FLOAT32,
+                        np.frombuffer(
+                            host_binding.encode_bf16(np.asarray(inputs["weight"], "<f4").reshape(8, 32)[token]), "<u2"
+                        ),
+                        DataType.BFLOAT16,
                     )
                 else:
-                    query, weight = scan_bindings[token, stripe]
+                    query = inputs["scan_q"][token, stripe].tensor(shapes=(rows, 2176), dtype=DataType.UINT8)
+                    weight = inputs["scan_weights"][token, stripe].tensor(shapes=(1, 32), dtype=DataType.BFLOAT16)
                 pages, _ = alloc(table, DataType.UINT32)
                 candidates, destination = alloc(np.zeros(2049, "<i4"), DataType.INT32)
                 receivers.append((token, destination, destination, ((token, 0, 0, 2049 * 4),)))

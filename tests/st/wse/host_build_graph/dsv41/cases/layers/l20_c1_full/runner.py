@@ -18,7 +18,7 @@ from simpler.task_interface import CallConfig
 from ....common.deployment import LI_GROUPS
 from ....common.tensor_transfer import Endpoint
 from ....layers.l20_c1_full import program
-from ...common.layer_outputs import check, collect, tail_fields
+from ...common.layer_outputs import check, collect, tail_fields, verify_indexer
 from ...common.native_predecessor import export_layer, target_fingerprint
 from ...common.task_barrier import check_layer
 from . import golden
@@ -56,7 +56,9 @@ def fields(binding, expected):
     return specs
 
 
-def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root=None, device_ids=(0, 1, 2, 3)):
+def run_with_worker(
+    worker, case, work, *, built=None, config=None, pool_offset=None, pto_isa_root=None, device_ids=(0, 1, 2, 3)
+):
     """Run exactly one original case on the caller's exclusively owned Worker."""
     work = Path(work)
     profile = json.loads(Path(os.environ["DSV41_PROFILE"]).read_text())
@@ -68,6 +70,8 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         raise ValueError("layer work files must stay outside the fresh native predecessor output directory")
     work.mkdir(parents=True, exist_ok=True)
     inputs = golden.make_inputs(case)
+    if pool_offset is not None:
+        inputs.attention["pool_offset"] = pool_offset
     expected = golden.reference(inputs)
     built = program.build(build_dir=work / "build", pto_isa_root=pto_isa_root) if built is None else built
     if config is None:
@@ -88,11 +92,12 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
     actual = collect(worker, binding, expected, specs=specs)
     checks = check(actual, expected)
     routes = dict(
+        indexer=verify_indexer(binding),
         front=binding.stages["front"].verify_routes(worker),
         gate=binding.stages["gate"].verify(worker),
         ffn=binding.stages["ffn"].verify(worker),
     )
-    for stage in ("retrieve", "reindex", "c1_reuse_fa", "distribute_scan_inputs"):
+    for stage in ("retrieve", "reindex", "c1_reuse_fa"):
         if stage in binding.stages:
             routes[stage] = binding.stages[stage].verify(worker)
     evidence = dict(
@@ -124,7 +129,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         )
     checkout = next(parent for parent in Path(__file__).resolve().parents if (parent / "CLAUDE.md").is_file())
     manifest = export_layer(
-        worker,
+        binding,
         export_root,
         layer=inputs.options["layer"],
         case=case,

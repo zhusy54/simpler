@@ -1,10 +1,11 @@
 # c1_cache_writeback
 
-The 120-core scenario composes the C1 Compressor and K pipeline. It compares the unrotated BF16 rows with both the CPU reference and the standalone Task 69 applied to the same FP32 projection. That standalone stage only writes its own reference buffers.
+The 120-Core scenario composes the C1 Compressor and K pipeline. It compares the unrotated BF16 rows, all eight gathered K operands including 120 zero rows each, and every published record against the independent CPU reference.
 
 | Output | Local shape | Owners |
 | ------ | ----------- | ------ |
-| `normalized_*`, `baseline_norm_*` | [1, 1024] u8 | First eight row owners |
+| `normalized_*` | [1, 1024] u8 | First eight row owners |
+| `k_input_*` | [128, 64] BF16 | Eight split-K owners in logical block order |
 | `records_*` | [8, 68] u8 | K result core 3 |
 | `latest_*` | [16, 68] u8 | Reader core 114, one split and one combined record per target |
 | `compressed_pool` | [384, 320] u8 | Bailu |

@@ -12,6 +12,8 @@ from tests.st.wse.host_build_graph.dsv41.cases.common.golden.generated_inputs im
 from tests.st.wse.host_build_graph.dsv41.cases.common.golden.layer_math import layer_reference as reference
 from tests.st.wse.host_build_graph.dsv41.cases.common.layer_outputs import check, measure
 
+from ...common.golden.index_history import with_index_history
+
 
 def input_options(case):
     if case not in ("l20_c1_full", "l20_l24_l25"):
@@ -35,7 +37,7 @@ def input_options(case):
 
 
 def make_inputs(case):
-    return sample(input_options(case))
+    return with_index_history(sample(input_options(case)))
 
 
 __all__ = ["input_options", "make_inputs", "reference", "check", "measure"]

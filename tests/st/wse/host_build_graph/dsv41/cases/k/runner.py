@@ -21,7 +21,7 @@ from simpler_setup.runtime_builder import RuntimeBuilder
 from tests.st.wse.host_build_graph.dsv41.cases.common.native_validation import read
 from tests.st.wse.host_build_graph.dsv41.cases.k import pipeline_case
 from tests.st.wse.host_build_graph.dsv41.common import c1_cache, tensor_transfer
-from tests.st.wse.host_build_graph.dsv41.common.exchange.native import upload
+from tests.st.wse.host_build_graph.dsv41.common.exchange.native import RegionPlan, upload
 from tests.st.wse.host_build_graph.dsv41.common.tensor_transfer import Edge, Endpoint
 from tests.st.wse.host_build_graph.dsv41.operators.k import program
 
@@ -156,7 +156,7 @@ def run_case(case, work, *, profile=None, repetitions=2, pto_isa_root=None, sour
             config = CallConfig()
             config.output_prefix = str(work / "capture")
             config.enable_chip_swimlane = 1
-            handles = compiled.register(worker, [len(binding.members)])
+            handles = compiled.register(worker, [len(binding.members)], kernel_id=inputs.get("kernel_id", 4))
             delivery_handles, writeback_handles = binding.register_transport(
                 worker, build_dir=work / "transport-build", pto_isa_root=pto_isa_root
             )
@@ -189,7 +189,11 @@ def run_case(case, work, *, profile=None, repetitions=2, pto_isa_root=None, sour
                 if plan is None:
                     continue
                 publications.update(binding.device_ids[child] for group in plan.publications for child in group)
-                consumptions.update(binding.device_ids[child] for group in plan.consumptions for child in group)
+                consumptions.update(
+                    binding.device_ids[child]
+                    for group in (plan.gathers if isinstance(plan, RegionPlan) else plan.consumptions)
+                    for child in group
+                )
             if binding.writeback is not None:
                 publications.update(
                     binding.device_ids[child] for group in binding.writeback.publications for child in group

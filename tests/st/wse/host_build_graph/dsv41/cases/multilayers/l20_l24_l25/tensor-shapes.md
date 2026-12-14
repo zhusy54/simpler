@@ -10,6 +10,12 @@ examples/dsv41/run.sh multilayers/l20_l24_l25 --prepared
 
 ## Attention handoff
 
+L20 and L24 reserve separate Indexer Q, Weights and 64-byte scan-weight
+regions. Each scan reads the local Q row from its own eight-record view.
+L24 inherits the L20 transform and explicit matrix unless its caller
+provides them. Before reading combined K, L24 checks that the resulting
+basis matches the producer tag, including the exact BF16 matrix digest.
+
 | Producer and data | Producer device layout | Consumer and access method |
 | ----------------- | ---------------------- | -------------------------- |
 | L20 `compressed_pool` | Bailu, [256, 320] U8, one compressed KV per row | L24 and L25 fetch bind to the same Bailu address |

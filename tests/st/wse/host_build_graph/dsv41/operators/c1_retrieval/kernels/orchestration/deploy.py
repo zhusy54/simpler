@@ -20,9 +20,11 @@ from .....common.c1_cache import bind_index_cache, bind_main_cache, cache_output
 from .....common.deployment import LI_GROUPS, coordinate, require_die
 from .....common.exchange import native as exchange
 from .....common.host_binding import encode_bf16
-from .....common.index_scan_inputs import scan_context
+from .....common.index_scan_inputs import bind_scan_query, scan_context
+from .....common.index_traffic import track_transfers
 from .....common.tensor_transfer import Endpoint
 from .layout import (
+    LOCAL_CANDIDATES,
     block_output_offset,
     prefix_offset,
     received_offset,
@@ -54,6 +56,7 @@ class Deployment:
     outputs: dict
     output_addresses: dict
     ledger: tuple
+    traffic_ranges: dict
     device_ids: tuple
     next_global_offset: int
 
@@ -131,6 +134,7 @@ class Deployment:
         return dict(
             routes=checked,
             cache_ledger=self.ledger,
+            traffic_ranges=self.traffic_ranges,
             active_scan_cores_per_device=[30] * 4,
         )
 
@@ -184,8 +188,6 @@ def _preflight_retrieval(inputs, memories, device_ids, workspace_offset):
                 internal_cache.append((f"readonly_{name}[{owner}]", endpoint))
     linked = "scan_q" in inputs
     rows = inputs.get("query_rows", 1)
-    if linked and rows not in (1, 8):
-        raise ValueError("scan query row count differs from the original source contract")
     for token, group in enumerate(LI_GROUPS):
         for stripe, owner in enumerate(group):
             child, row, column = coordinate(owner)
@@ -204,6 +206,7 @@ def _preflight_retrieval(inputs, memories, device_ids, workspace_offset):
             )
             cursor = size
             if linked:
+                bind_scan_query(inputs["scan_q"][token, stripe], rows)
                 for name, minimum in (("scan_q", rows * 2176), ("scan_weights", 64)):
                     source = inputs[name][token, stripe]
                     if (
@@ -377,22 +380,7 @@ def deploy(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0, global_
                     query_source = inputs["scan_q"][token, stripe]
                     weight_source = inputs["scan_weights"][token, stripe]
                     rows = inputs.get("query_rows", 1)
-                    if rows not in (1, 8):
-                        raise ValueError("scan_q must follow original one-record or C1 eight-record contract")
-                    query_stride = 2176 if rows == 8 else 0
-                    for e in (query_source, weight_source):
-                        if not isinstance(e, Endpoint) or (
-                            e.child,
-                            e.core,
-                            e.device_id,
-                        ) != (
-                            child,
-                            arena.core,
-                            device_ids[child],
-                        ):
-                            raise ValueError("scan query/weights must bind their actual source-owned Core SRAM")
-                    if query_source.nbytes < rows * 2176 or weight_source.nbytes < 64:
-                        raise ValueError("scan query/weight source extent is incomplete")
+                    query_stride = bind_scan_query(query_source, rows)
                     query = query_source.address.tensor(shapes=(rows, 2176), dtype=DataType.UINT8)
                     weight = weight_source.address.tensor(shapes=(1, 32), dtype=DataType.BFLOAT16)
                 else:
@@ -477,6 +465,14 @@ def deploy(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0, global_
         outputs,
         addresses,
         tuple(ledger),
+        track_transfers(
+            **{name: tuple(pages[name]["endpoints"].values()) for name in ("split_k", "split_s", "combined_k")},
+            local_candidates=tuple(arena.slice(LOCAL_CANDIDATES, 4) for arena in arenas.values()),
+            scan_summary=tuple(arena.slice(summary_offset(padded, capacity), 4 * words) for arena in arenas.values()),
+            selected_positions=tuple(
+                arenas[t, 0].slice(selected_offset(padded, capacity, local_k, local_b), 1025 * 4) for t in range(8)
+            ),
+        ),
         device_ids,
         global_offset,
     )

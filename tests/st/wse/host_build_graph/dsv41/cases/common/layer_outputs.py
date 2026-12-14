@@ -16,7 +16,7 @@ application comparison adapter; no device payload is calculated here.
 
 import numpy as np
 
-from ...common.deployment import EXPERT_UP
+from ...common.deployment import EXPERT_UP, LI_GROUPS
 from .native_validation import read
 
 
@@ -162,3 +162,27 @@ def check(actual, expected):
             f"source output names differ: missing={set(expected) - set(actual)}, extra={set(actual) - set(expected)}"
         )
     return {name: measure(name, actual[name], value) for name, value in expected.items()}
+
+
+def verify_indexer(binding):
+    """Observe the actual QR, X, Q/W delivery, latent and cache publication routes."""
+    worker = binding.worker
+    index = binding.stages["index_project"]
+    queries = [plan.verify(worker) for plan in index.q_binding.gathers[:2]]
+    scan = binding.stages["scan_inputs"].verify(worker)
+
+    missing = sum(
+        len(set(group) - set(receivers)) for group, receivers in zip(LI_GROUPS, index.q_receivers, strict=True)
+    )
+    assert scan["measured_bytes"] == 120 * 64 + missing * 2176
+    assert scan["foreign_bytes"] > 0 and scan["local_bytes"] > 0
+    assert scan["members"] == scan["receivers"] == 120
+    routes = dict(queries=queries, scan_inputs=scan, weight_inputs=index.weight_binding.transfers.verify(worker))
+    key = binding.stages.get("key", index.k_binding)
+    if key is not None:
+        routes["latent"] = key.delivery.verify(worker)
+        routes["index_writeback"] = writeback = key.writeback.verify(worker)
+        assert routes["latent"]["measured_bytes"] == key.rows * 512 * 2
+        assert writeback["publication_payload_bytes"] == writeback["aligned_publication_bytes"] == 0
+        assert writeback["target_payload_bytes"] == key.rows * 8 * (64 + 4) * 2
+    return routes

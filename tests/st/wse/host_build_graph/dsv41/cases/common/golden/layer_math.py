@@ -46,27 +46,46 @@ def front(config, operands):
 
 
 def source_cache(cfg, hidden, attention, sample):
-    ratio, start, seed = cfg["index_ratio"], cfg["index_start"], cfg["index_seed"]  # noqa: F841
+    ratio, start = cfg["index_ratio"], cfg["index_start"]
+    family, _, _ = layer_sources(cfg["layer"])
     _, _, _, wk, wg, gamma, state, _ = sample["operands"]
     pooled, carry = latent(dict(x=hidden, wk=wk, wg=wg, state=state, start=start, ratio=ratio))
     y = norm(pooled, gamma)
     table, pool = attention["table"], attention["pool"]
     key_records = None
-    if cfg.get("layer") == 20:
-        # L20 uses BF16 Hadamard key projection; main-cache encoding consumes
-        # the Compressor latent.
-        from .k_reference import wk_partial, postprocess, quantize_k, sylvester, decode  # noqa: PLC0415, I001
-        from .weights_reference import sum_partials  # noqa: PLC0415
-
-        _, _, wk, gamma, cs, _, _ = sample["history"]
-        reduced = sum_partials(wk_partial(y[:, b : b + 64], wk[:, b : b + 64]) for b in range(0, 512, 64))
-        ht = decode(cfg["li_hadamard_transpose"]) if "li_hadamard_transpose" in cfg else sylvester().T
-        _, _, _, output = postprocess(
-            reduced, gamma, np.repeat(cs[:, :, 1], 2, axis=1), np.repeat(cs[:, :, 0], 2, axis=1), ht
-        )
-        key_records = quantize_k(output)
-    updated = updated_cache(y, ratio, start, table, pool, sample["history"], key_records=key_records)
+    key_projection = attention.get("index_projection") if family == "c2_full" else None
+    if family in ("c2_full", "c1_full"):
+        wk, gamma, cs = key_projection or sample["history"][2:5]
+        key_records = index_key_records(y, wk, gamma, cs, cfg)
+    updated = updated_cache(y, ratio, start, table, pool, sample["history"], key_projection, key_records=key_records)
     return dict(updated, carry=carry)
+
+
+def index_key_projection(y, wk, gamma, cs, options):
+    from .k_reference import decode, postprocess, sylvester, wk_partial  # noqa: PLC0415
+    from .weights_reference import sum_partials  # noqa: PLC0415
+
+    matrix = options.get("li_hadamard_transpose")
+    ht = (
+        decode(matrix)
+        if matrix is not None
+        else (sylvester().T if options.get("index_transform") == "hadamard" else None)
+    )
+    reduced = sum_partials(wk_partial(y[:, b : b + 64], wk[:, b : b + 64]) for b in range(0, 512, 64))
+    cs = np.asarray(cs)[: len(y)]
+    _, _, _, output = postprocess(
+        reduced, gamma, np.repeat(cs[:, :, 1], 2, axis=1), np.repeat(cs[:, :, 0], 2, axis=1), ht
+    )
+    return output
+
+
+def index_key_records(y, wk, gamma, cs, options):
+    output = index_key_projection(y, wk, gamma, cs, options)
+    if "li_hadamard_transpose" in options or options.get("index_transform") == "hadamard":
+        from .k_reference import quantize_k  # noqa: PLC0415
+
+        return quantize_k(output)
+    return fp4_pack(output)
 
 
 def updated_cache(y, ratio, start, table, pool, history, index_projection=None, *, key_records=None):

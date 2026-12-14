@@ -11,8 +11,8 @@
 
 from pathlib import Path
 
+from ...common.indexer_build import add_qw
 from ...operators.c1_reindex_fa import program as reindex
-from ...operators.c1_reindex_qw import program as project_qw
 from ..l0_swa.program import build as base_build
 from .kernels.orchestration.deploy import deploy
 
@@ -24,7 +24,9 @@ def build(platform="wsesim", *, build_dir, pto_isa_root=None, publish_layer_outp
     programs = base_build(
         platform, build_dir=root / "output_ffn", pto_isa_root=pto_isa_root, publish_layer_output=publish_layer_output
     )
-    programs["index_project"] = project_qw.build(platform, build_dir=root / "index_project", pto_isa_root=pto_isa_root)
+    programs["index_project"] = add_qw(
+        platform, build_dir=root / "index_project", pto_isa_root=pto_isa_root, with_k=False
+    )
     programs["reindex"] = reindex.build_program(root / "reindex", pto_isa_root=pto_isa_root)
     return programs
 

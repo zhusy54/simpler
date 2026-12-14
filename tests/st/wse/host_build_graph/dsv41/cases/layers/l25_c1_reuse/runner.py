@@ -105,7 +105,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         gate=binding.stages["gate"].verify(worker),
         ffn=binding.stages["ffn"].verify(worker),
     )
-    for stage in ("retrieve", "reindex", "c1_reuse_fa", "distribute_scan_inputs"):
+    for stage in ("retrieve", "reindex", "c1_reuse_fa"):
         if stage in binding.stages:
             routes[stage] = binding.stages[stage].verify(worker)
     evidence = dict(
@@ -138,7 +138,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         )
     checkout = next(parent for parent in Path(__file__).resolve().parents if (parent / "CLAUDE.md").is_file())
     manifest = export_layer(
-        worker,
+        binding,
         export_root,
         layer=inputs.options["layer"],
         case=case,

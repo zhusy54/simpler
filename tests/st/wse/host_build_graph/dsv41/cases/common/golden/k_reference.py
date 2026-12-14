@@ -76,7 +76,7 @@ def norm_tree_fixture():
     return reduced, gamma, np.sin(angles).astype(np.float32), np.cos(angles).astype(np.float32)
 
 
-def postprocess(reduced, gamma, sine, cosine, ht, epsilon=1e-6, scale=1 / np.sqrt(128)):
+def postprocess(reduced, gamma, sine, cosine, ht=None, epsilon=1e-6, scale=1 / np.sqrt(128)):
     """Four-PE tree design reference, including FP32/BF16 operation boundaries.
 
     The requested reduction order is pending pto-spec #438; this does not claim
@@ -94,6 +94,8 @@ def postprocess(reduced, gamma, sine, cosine, ht, epsilon=1e-6, scale=1 / np.sqr
     o = norm[:, 65::2]
     rope[:, 64::2] = bf16(np.float32(np.float32(e * cosine[:, ::2]) - np.float32(o * sine[:, ::2])))
     rope[:, 65::2] = bf16(np.float32(np.float32(e * sine[:, 1::2]) + np.float32(o * cosine[:, 1::2])))
+    if ht is None:
+        return norm, rope, None, rope
     cube = np.zeros_like(rope)
     for k in range(128):
         cube = np.float32(cube + np.float32(rope[:, k, None] * ht[None, :, k]))

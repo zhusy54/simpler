@@ -15,6 +15,7 @@ launch error, not a request to pad the member list with idle cores.
 
 import struct
 from dataclasses import asdict, dataclass
+from functools import cached_property
 
 VERSION = 1
 SUM_MEMBERS = (8, 32, 36, 80, 128, 144)
@@ -58,13 +59,14 @@ class ExchangePlan:
     epoch: int
 
     def validate(self):
-        if not self.members or len(set(self.members)) != len(self.members):
+        members = set(self.members)
+        if not members or len(members) != len(self.members):
             raise ValueError(self.name + ": distinct ordered members required")
         if any(type(c) is not int or not 0 <= c < 144 for c in self.members):
             raise ValueError(self.name + ": invalid physical core")
         written = {}
         for s in self.segments:
-            if s.source not in self.members or s.receiver not in self.members:
+            if s.source not in members or s.receiver not in members:
                 raise ValueError(self.name + ": source/receiver outside group")
             if min(s.source_offset, s.destination_offset, s.count) < 0:
                 raise ValueError(self.name + ": negative byte range")
@@ -80,13 +82,22 @@ class ExchangePlan:
                 raise ValueError(self.name + ": overlapping destination ownership")
         return self
 
+    @cached_property
+    def _by_receiver(self):
+        """One validation and ordered partition for this immutable exchange."""
+        self.validate()
+        by_receiver = {member: [] for member in self.members}
+        for segment in self.segments:
+            if segment.count:
+                by_receiver[segment.receiver].append(segment)
+        return by_receiver
+
     def wire(self, core, members=None):
         """Device Segment is four uint32: source rank, src, dst, byte count."""
-        self.validate()
+        segments = self._by_receiver.get(core, ())
         ranks = {c: r for r, c in enumerate(self.members if members is None else members)}
         if not set(self.members) <= set(ranks):
             raise ValueError("execution group does not contain exchange members")
-        segments = [s for s in self.segments if s.receiver == core and s.count]
         return b"".join(
             struct.pack("<4I", ranks[s.source], s.source_offset, s.destination_offset, s.count) for s in segments
         )

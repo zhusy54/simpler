@@ -83,20 +83,58 @@ def check_compressor(path, entry, devices, members, *, batches, collect):
     _ordered([stage for phases in runs.values() for stage in phases])
 
 
-def check_projection(path, devices, *, prepare_key=False):
+def _sequence(path, devices, phases):
+    """Match ordered full cohorts while allowing parallel publication batches between them."""
+    groups = _groups(path)
+    remaining = iter(sorted(groups.items()))
+    matched = []
+    for name, expected in phases:
+        for _, group in remaining:
+            cohort = (
+                _covers(group, expected)
+                if len({d for d, _, _ in expected}) == 4
+                else {endpoint(begin) for begin, _ in group} == expected
+                and all(begin["group_size"] == 1 for begin, _ in group)
+            )
+            if cohort and len(group) == len(expected):
+                matched.append((name, _bounds(group)))
+                break
+        else:
+            raise AssertionError(f"{path} missing {name} on {devices}")
+    _ordered(matched)
+    return path.name, _bounds([pair for group in groups.values() for pair in group])
+
+
+def check_projection(path, devices, *, resident=False, with_k=False, li=False, scan=False, retrieve=False):
     if os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") != "1":
-        return
-    phases = [
-        ("project_rotate_sum_index_qw.publish_weights", 20),
-        ("project_rotate_sum_index_qw.query_and_weight_reduce", 18),
-        ("prepare_c2_index.scan_and_project_key" if prepare_key else "quantize_scan_query", 30),
-    ]
-    if prepare_key:
-        phases.extend([("prepare_c2_index.reduce", 2), ("prepare_c2_index.gather_encode", 2)])
-    _ordered(_stage(path / name, _members(devices, range(cores))) for name, cores in phases)
+        return None
+    full = _members(devices, range(20 if li else 30))
+    dense = _members(devices, range(20))
+    phases = []
+    if li and resident:
+        phases.extend((("QA", dense), ("bound input fixture", dense)))
+    phases.extend((name, full) for name in ("QR delivery", "Q projection", "RoPE gather", "Q encoding"))
+    if resident:
+        phases.append(("normalized-X delivery", full))
+    phases.extend((name, dense) for name in ("weights projection", "weights reduction", "weights postprocess"))
+    if with_k:
+        if resident:
+            phases.append(("latent delivery", full))
+        phases.append(("K pipeline", _members(devices[:1], range(8))))
+    if scan:
+        phases.append(("scan weights", full))
+    if retrieve:
+        phases.append(("scan", full))
+    return _sequence(path, devices, phases)
 
 
-def check_cache_writeback(path, devices, batches, *, compressed):
+def _key(path, devices, compressed):
+    phases = [("latent delivery", _members(devices, range(30)))] if compressed else []
+    phases.append(("K pipeline", _members(devices[:1], range(8))))
+    return _sequence(path, devices, phases)
+
+
+def check_cache_writeback(path, devices, batches, *, compressed, scan=False):
     if os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") != "1":
         return
     stages = []
@@ -104,9 +142,10 @@ def check_cache_writeback(path, devices, batches, *, compressed):
         stages.append(_stage(path / "compressor", _members(devices, range(20))))
     for batch in range(batches):
         root = path / f"batch_{batch}"
-        check_projection(root / "prepare", devices, prepare_key=True)
-        for name in ("prepare", "read_latest"):
-            stages.append(_stage(root / name, _members(devices, range(30))))
+        stages.append(_key(root / "prepare", devices, compressed))
+        stages.append(_stage(root / "read_latest", _members(devices, range(30))))
+    if scan:
+        stages.append(check_projection(path / "scan", devices, scan=True, retrieve=True))
     _ordered(stages)
 
 
@@ -121,13 +160,18 @@ def check_layer(binding, layer, *, combine=False):
     def stage(name, members):
         return _stage(Path(f"{binding.capture_prefix}-{name}"), members, terminal=name in ("ffn", "combine"))
 
+    if layer in (2, 14, 20, 24):
+        projection = check_projection(
+            Path(binding.capture_prefix + "-index_project"), devices, resident=True, with_k=layer == 20
+        )
+        delivery = stage("scan_inputs", full)
     if layer in (2, 14):
-        check_projection(Path(binding.capture_prefix + "-index"), devices, prepare_key=True)
         _ordered(
             [
                 stage("compressor", dense),
-                stage("index", full),
-                stage("index_to_scan", full),
+                projection,
+                delivery,
+                _key(Path(binding.capture_prefix + "-key"), devices, True),
                 stage("retrieval", full),
                 stage("selection_to_attention", attention),
                 stage("attention", attention),
@@ -136,14 +180,16 @@ def check_layer(binding, layer, *, combine=False):
     if layer == 20:
         _ordered(
             [
+                stage("compressor", dense),
+                projection,
+                delivery,
                 stage("retrieve", full),
                 stage("indexed_attention.selection", attention),
                 stage("indexed_attention", attention),
             ]
         )
     if layer == 24:
-        check_projection(Path(binding.capture_prefix + "-index_project"), devices)
-        _ordered([stage("index_project", full), stage("distribute_scan_inputs", full), stage("reindex", full)])
+        _ordered([projection, delivery, stage("reindex", full)])
     if combine:
         _ordered([stage("ffn", full), stage("combine", dense)])
         for name in ("x", "pre_mix"):

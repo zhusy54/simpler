@@ -312,4 +312,19 @@ k_postprocess(const KPostArgs &args, int pe, const Block &block, uint8_t *record
     }
 }
 #endif
+template <class Block>
+__attribute__((always_inline)) inline void
+k_postprocess_roped(const KPostArgs &args, int pe, const Block &block, uint8_t *records) {
+    for (int row = args.row_begin; row < args.row_end; ++row) {
+#ifdef DSV41_K_SINGLE_PE_SRAM
+        if (pe == 0) k_norm_rope_row(args, row);
+#else
+        k_norm_rope_row(args, row, pe);
+#endif
+        block.sync();  // Publish the quarters; retain the four-PE Norm rendezvous.
+        k_quant_group32<false>(
+            args.rope + row * args.row_stride + pe * 32, records + row * 68 + pe * 16, records + row * 68 + 64 + pe
+        );
+    }
+}
 }  // namespace dsv41_li_frontend

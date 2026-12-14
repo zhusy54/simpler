@@ -15,6 +15,7 @@ from tests.st.wse.host_build_graph.dsv41.cases.common.golden.layer_math import (
     layer_reference as reference,
 )
 
+from ...common.golden.index_history import with_index_history
 from ...common.layer_outputs import check, measure
 
 CASE_LAYERS = {"l2_c2_full": 2, "with_engram": 14}
@@ -44,7 +45,7 @@ def make_inputs(case):
         "c2_compressor_cube": True,
         "index_key_cube": True,
     }
-    return sample(options)
+    return with_index_history(sample(options))
 
 
 __all__ = ["make_inputs", "reference", "check", "measure"]

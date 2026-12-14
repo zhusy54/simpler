@@ -17,7 +17,7 @@ from simpler.task_interface import CallConfig
 
 from ....common.deployment import LI_GROUPS
 from ....layers.l24_c1_reindex import program
-from ...common.layer_outputs import check, collect, tail_fields
+from ...common.layer_outputs import check, collect, tail_fields, verify_indexer
 from ...common.native_predecessor import export_layer, target_fingerprint
 from ...common.task_barrier import check_layer
 from . import golden
@@ -65,11 +65,12 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
     actual = collect(worker, binding, expected, specs=specs)
     checks = check(actual, expected)
     routes = dict(
+        indexer=verify_indexer(binding),
         front=binding.stages["front"].verify_routes(worker),
         gate=binding.stages["gate"].verify(worker),
         ffn=binding.stages["ffn"].verify(worker),
     )
-    for stage in ("retrieve", "reindex", "c1_reuse_fa", "distribute_scan_inputs"):
+    for stage in ("retrieve", "reindex", "c1_reuse_fa"):
         if stage in binding.stages:
             routes[stage] = binding.stages[stage].verify(worker)
     evidence = dict(
@@ -101,7 +102,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         )
     checkout = next(parent for parent in Path(__file__).resolve().parents if (parent / "CLAUDE.md").is_file())
     manifest = export_layer(
-        worker,
+        binding,
         export_root,
         layer=inputs.options["layer"],
         case=case,

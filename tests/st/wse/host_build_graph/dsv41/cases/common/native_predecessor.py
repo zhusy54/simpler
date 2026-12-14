@@ -17,7 +17,17 @@ from pathlib import Path
 
 import numpy as np
 
-from ...common.deployment import SOURCE_REVISION
+from ...common.deployment import (
+    COLUMNS,
+    EXPERT_UP,
+    FA_GROUPS,
+    LI_GROUPS,
+    SOURCE_REVISION,
+    balanced_expert_placement,
+    coordinate,
+)
+from .golden.backbone import slot_rows
+from .golden.experts import route_capacity
 from .layer_outputs import check
 
 BACKEND = "simpler-native-wsesim-layer-v1"
@@ -60,11 +70,92 @@ def _compare(layer, case, actual, expected, records, references):
     return check(actual, expected)
 
 
-def _validate_records(layer, case, records, expected, topology):
-    if layer in (2, 14):
-        from ..layers.l2_c2_full.application import validate_records as validate_c2  # noqa: PLC0415
+def _index_output_owners(layer, case):
+    """Reconstruct the full source observation set without reading an archive."""
+    cases = {"l2_c2_full": 2, "with_engram": 14, "l20_c1_full": 20, "l24_c1_reindex": 24}
+    if cases.get(case) != layer:
+        raise ValueError("native predecessor case and source layer differ")
+    tokens = list(range(8))
+    owners = dict(
+        window=sorted(owner for group in FA_GROUPS for owner in group),
+        selected=tokens,
+        weights=tokens,
+        selected_positions=[members[0] for members in LI_GROUPS],
+    )
+    if layer in (2, 14, 20):
+        owners.update(
+            compressed_pool=[2**32 - 1],
+            compressed_pages=[0],
+            combined_pages=[0],
+            split_k=tokens,
+            split_s=tokens,
+            combined_k=tokens,
+        )
+        if layer == 20:
+            owners["candidate_blocks"] = [members[0] for members in LI_GROUPS]
+        else:
+            owners["c2_state"] = tokens
+    if case == "with_engram":
+        owners["engram_y"] = list(range(80))
+    capacity = route_capacity(slot_rows())
+    for slot, members in enumerate(EXPERT_UP):
+        root = [members[0]]
+        owners[f"slot{slot}_count"] = list(members)
+        owners[f"slot{slot}_result"] = root
+        if slot == 3:
+            continue
+        owners[f"slot{slot}_map"] = root
+        for row in range(capacity):
+            owners[f"slot{slot}_index_{row}"] = root
+            owners[f"slot{slot}_weight_{row}"] = root
+    return owners
 
-        validate_c2(layer, case, records, expected, topology)
+
+def _location(name, rank, experts):
+    if name.startswith("slot") or name in ("selected", "weights"):
+        return experts[rank][:2]
+    if name in ("window", "selected_positions", "candidate_blocks"):
+        child, row, column = coordinate(rank)
+        return child, row * COLUMNS + column
+    if name in ("c2_state", "engram_y"):
+        return rank % 4, rank // 4
+    if name == "compressed_pool":
+        return 0, 0
+    # Split/combined cache records and their page tables reside on child zero.
+    return 0, rank
+
+
+def _validate_index_records(layer, case, records, expected, topology):
+    owners = _index_output_owners(layer, case)
+    if records.keys() != owners.keys() or expected.keys() != owners.keys():
+        raise ValueError("native predecessor requires every original Indexer layer observation")
+    experts = balanced_expert_placement([item["device_id"] for item in topology])
+    for name, ranks in owners.items():
+        record = records[name]
+        value = expected[name]
+        dtype = "bf16" if name.endswith("_result") or name == "engram_y" else value.dtype.str
+        if (
+            record["reference"] != f"reference/{name}.npy"
+            or len(value) != len(ranks)
+            or len(record["owners"]) != len(ranks)
+        ):
+            raise ValueError(f"native predecessor {name} replica count or reference differs")
+        for rank, entry in zip(ranks, record["owners"], strict=True):
+            child, core = _location(name, rank, experts)
+            if (
+                entry["owner"] != rank
+                or (entry["child"], entry["core"], entry["device_id"]) != (child, core, topology[child]["device_id"])
+                or entry["address_space"] != ("global" if name == "compressed_pool" else "sram")
+                or entry["file"] != f"actual/{name}-{rank}.bin"
+                or entry["shape"] != list(value.shape[1:])
+                or entry["storage_dtype"] != dtype
+            ):
+                raise ValueError(f"native predecessor {name} shard differs from the Indexer layer output contract")
+
+
+def _validate_records(layer, case, records, expected, topology):
+    if layer in (2, 14, 20, 24):
+        _validate_index_records(layer, case, records, expected, topology)
     if layer == 25:
         from ..layers.l25_c1_reuse.application import validate_records  # noqa: PLC0415
 
@@ -84,8 +175,17 @@ def _archive_references(final_references, payloads):
     return references
 
 
+def _cache_metadata(layer, source):
+    if layer not in (2, 14, 20):
+        return {}
+    basis = source.get("index_cache_basis")
+    if not isinstance(basis, str) or not basis:
+        raise ValueError("native predecessor requires the producer index cache basis")
+    return dict(index_cache_basis=basis)
+
+
 def export_layer(
-    worker,
+    binding,
     root,
     *,
     layer,
@@ -103,6 +203,8 @@ def export_layer(
     Its ordered owner axis must match the independent golden reference.
     This function never uploads a reference or an intermediate tensor.
     """
+    worker = binding.worker
+    metadata = _cache_metadata(layer, getattr(binding, "layer_contract", {}))
     root = Path(root)
     if root.exists():
         raise ValueError("native predecessor output directory must be fresh")
@@ -190,12 +292,13 @@ def export_layer(
         comparisons=checks,
         final_references=references,
         provenance=list(provenance),
+        **metadata,
     )
     (root / "native-layer.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
 
 
-def _check_c2_archive(root, outputs):
+def _check_index_archive(root, outputs):
     # A relabelled L14 manifest must not hide its Engram observation.
     required = {entry["file"] for output in outputs.values() for entry in output["owners"]}
     required.update(output["reference"] for output in outputs.values())
@@ -206,7 +309,7 @@ def _check_c2_archive(root, outputs):
         if path.is_file()
     }
     if required != archived:
-        raise ValueError("native predecessor C2 archive differs from the full observation set")
+        raise ValueError("native predecessor Indexer archive differs from the full observation set")
 
 
 class NativeProducer:
@@ -260,14 +363,14 @@ class NativeProducer:
                 raise ValueError("native predecessor reference changed")
             expected[name] = np.load(ref, allow_pickle=False)
         _validate_records(layer, meta.get("case"), meta["outputs"], expected, topology)
-        if layer in (2, 14):
-            _check_c2_archive(self.root, meta["outputs"])
+        if layer in (2, 14, 20, 24):
+            _check_index_archive(self.root, meta["outputs"])
         files = set()
         for name, output in meta["outputs"].items():
             values = []
             for entry in output["owners"]:
                 path = self._file(entry["file"])
-                if layer in (2, 14, 25):
+                if layer in (2, 14, 20, 24, 25):
                     stat = path.stat()
                     identity = stat.st_dev, stat.st_ino
                     if identity in files:
@@ -286,7 +389,7 @@ class NativeProducer:
         checks = _compare(layer, meta["case"], actual, expected, meta["outputs"], references)
         if checks != meta["comparisons"] or any(not v["passed"] for v in checks.values()):
             raise ValueError("native predecessor numerical evidence differs")
-        self.meta = dict(dsv41_layer=layer, predecessor_outputs=meta["provenance"])
+        self.meta = dict(dsv41_layer=layer, predecessor_outputs=meta["provenance"], **_cache_metadata(layer, meta))
         self.layer, self.run_id = layer, meta["run_id"]
         self.digest, self.reads = hashlib.sha256(raw).hexdigest(), []
         self.outputs = meta["outputs"]

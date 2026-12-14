@@ -18,7 +18,7 @@ from simpler.task_interface import CallConfig
 
 from ....common.deployment import LI_GROUPS
 from ....multilayers.l20_l24_l25 import program
-from ...common.layer_outputs import collect, tail_fields
+from ...common.layer_outputs import collect, tail_fields, verify_indexer
 from ...common.task_barrier import check_layer
 from ...layers.l20_c1_full.runner import fields as l20_fields
 from . import golden
@@ -127,7 +127,9 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
             gate=child.stages["gate"].verify(worker),
             ffn=child.stages["ffn"].verify(worker),
         )
-        for name in ("retrieve", "reindex", "c1_reuse_fa", "distribute_scan_inputs", "index_qr_inputs"):
+        if layer in (20, 24):
+            routes[str(layer)]["indexer"] = verify_indexer(child)
+        for name in ("retrieve", "reindex", "c1_reuse_fa"):
             if name in child.stages:
                 routes[str(layer)][name] = child.stages[name].verify(worker)
     evidence = dict(

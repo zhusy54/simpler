@@ -12,6 +12,13 @@
 import numpy as np
 
 
+def bind_scan_query(endpoint, rows):
+    """Validate the complete local view and return the kernel byte stride."""
+    if rows not in (1, 8) or endpoint.nbytes != rows * 2176:
+        raise ValueError("scan Q requires one local record or an eight-token array of 2176-byte records")
+    return 2176 if rows == 8 else 0
+
+
 def scan_context(inputs):
     query = np.asarray(inputs["query_codes"])
     weight = np.asarray(inputs["scan_weights"])
