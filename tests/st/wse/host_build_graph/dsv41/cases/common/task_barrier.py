@@ -17,8 +17,6 @@ from pathlib import Path
 from simpler_setup.tools.wse.barrier_records import associate, endpoint, read_records
 from simpler_setup.tools.wse.memory_capture import dispatch_files
 
-from ...common.deployment import balanced_expert_placement
-
 
 def _groups(path, *, entry=None):
     folders = [
@@ -123,7 +121,7 @@ def check_layer(binding, layer, *, combine=False):
     def stage(name, members):
         return _stage(Path(f"{binding.capture_prefix}-{name}"), members, terminal=name in ("ffn", "combine"))
 
-    if layer == 2:
+    if layer in (2, 14):
         check_projection(Path(binding.capture_prefix + "-index"), devices, prepare_key=True)
         _ordered(
             [
@@ -147,6 +145,6 @@ def check_layer(binding, layer, *, combine=False):
         check_projection(Path(binding.capture_prefix + "-index_project"), devices)
         _ordered([stage("index_project", full), stage("distribute_scan_inputs", full), stage("reindex", full)])
     if combine:
-        experts = balanced_expert_placement(devices)
-        owners = {(device, core, pe) for _, core, device in experts[:80] for pe in range(4)}
-        _ordered([stage("ffn", full), stage("combine", owners)])
+        _ordered([stage("ffn", full), stage("combine", dense)])
+        for name in ("x", "pre_mix"):
+            assert [(ep.child, ep.core) for ep in binding.outputs[name]] == [(r % 4, r // 4) for r in range(80)]

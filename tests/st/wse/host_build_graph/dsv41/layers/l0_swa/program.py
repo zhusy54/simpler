@@ -11,6 +11,7 @@
 
 from pathlib import Path
 
+from ...operators.engram import program as engram_program
 from ...operators.ffn import program as ffn_program
 from ...operators.gate import program as gate_program
 from ...operators.hc_ffn import program as hc_program
@@ -36,6 +37,7 @@ def build(
     root.mkdir(parents=True, exist_ok=True)
     programs = {}
     for name, module, flags in (
+        ("engram", engram_program, {}),
         ("front", mla_program, {}),
         ("wo_input", input_program, {}),
         ("wo_projection", projection_program, {}),

@@ -25,9 +25,9 @@ L20 `c1_retrieval_scan_and_select` (kernel 138) publishes candidate blocks. L24 
 
 ## MoE to the next layer frontend
 
-The complete Down Run on all four Devices precedes each layer's combine input transfers and computation. The 80 combine owners follow `balanced_expert_placement`, with Core 0 of the fourth Device reserved for owner 90. See [task completion](../../common/tensor-shapes.md#task-completion).
+The complete Down Run on all four Devices precedes each layer's combine input transfers and computation. The 80 combine outputs use the HC layout. Rank `r` writes both `x` and `pre_mix` on child `r % 4`, Core `r // 4`. The next HC stage consumes those same SRAM views. See [task completion](../../common/tensor-shapes.md#task-completion).
 
-Each layer's `ffn_entry` leaves BF16 expert rows on the Down producer cores. For each of the three routed slots, cores 0–79 hold [capacity, 64] shards in column order, and core `b` runs `combine` to read its three local shards directly. For the shared slot, cores 80–119 hold [capacity, 128] shards in column order, with two `combine` cores each reading 64 columns from each shard. The default capacity is 16.
+Each layer's `ffn_entry` leaves BF16 expert rows on the Down producer cores. For each of the three routed slots, logical ranks 0–79 hold [capacity, 64] shards in column order. The native transfer delivers the three routed shards to the corresponding HC owner before `combine` runs. For the shared slot, logical ranks 80–119 hold [capacity, 128] shards in column order, with two `combine` cores each reading 64 columns from each shard. The default capacity is 16.
 
 CPU computes experts 3–5 for the fixed sample from each layer's independent reference FFN inputs, producing unweighted BF16 rows with shape [8 token, 3 experts, 5120 hidden]. Deployment splits hidden into 80 shards of [8, 3, 64] and writes them directly to combine-core SRAM before startup. Device `ffn_entry` computes local experts 0–2 and shared.
 

@@ -17,12 +17,18 @@ import numpy as np
 from simpler.task_interface import DataType
 
 from .....common import host_binding, tensor_transfer
+from .....common import index_qw as qw_layout
 from .....common.c1_cache import bind_index_cache, bind_main_cache
 from .....common.deployment import LI_GROUPS, SOURCE_REVISION, coordinate, require_die
 from .....operators.c2_compressor import program as compressor
+from .....operators.c2_compressor.kernels.orchestration import layout as compressor_layout
 from .....operators.c2_index_qw import program as index_qw
+from .....operators.c2_retrieval.kernels.orchestration import layout as scan_layout
 from .....operators.c2_retrieval.kernels.orchestration.deploy import (
     bind_resident as retrieve,
+)
+from .....operators.c2_retrieval.kernels.orchestration.deploy import (
+    scan_geometry,
 )
 from .....operators.sparse_attn.kernels.orchestration.deploy import bind_chained, upload
 from .....operators.sparse_attn.kernels.orchestration.layout import WORKSPACE_BYTES
@@ -91,13 +97,10 @@ def _transfer(binding, name, edges, memories):
     return plan
 
 
-def _cache(binding, inputs, front, memories):
+def _cache_sizes(inputs):
+    sp, cp = inputs["index"]["history"][:2]
     sparse = inputs["attention"]
-    sp, cp, _, _, _, keys, scales = inputs["index"]["history"]
-    placement = {owner: (0, owner) for owner in range(8)}
-    live = [(f"front.{name}[{owner}]", e) for name, fields in front.outputs.items() for owner, e in fields.items()]
-    writes = []
-    sizes = dict(
+    return dict(
         split_k=128 * len(sp) * 64,
         split_s=128 * len(sp) * 4,
         combined_k=16 * len(cp) * 544,
@@ -105,7 +108,35 @@ def _cache(binding, inputs, front, memories):
         split_pages=len(sp) * 4,
         combined_pages=len(cp) * 4,
     )
-    for name, size in sizes.items():
+
+
+def _c2_frames(binding, inputs, child, core):
+    yield "compressor", OFFSETS["compressor"], compressor_layout.ARENA
+    yield "index", OFFSETS["index"], qw_layout.ARENA_BYTES
+    yield "scan_inputs", OFFSETS["scan_inputs"], 2176 + 64
+    sizes = _cache_sizes(inputs)
+    if child == 0:
+        for name, size in sizes.items():
+            if core < (4 if name == "main_pages" else 8):
+                yield name, CACHE_OFFSETS[name], size
+    opts = inputs["options"]
+    padded, capacity, local_k, local_b = scan_geometry(opts["index_start"], opts["index_ratio"])
+    # Stripe zero keeps the received rows and the selection header.
+    extent = scan_layout.workspace_bytes if core in (0, 3) else scan_layout.received_offset
+    scan = extent(padded, capacity, local_k, local_b)
+    scan = scan_layout.align(scan + sizes["split_pages"]) + sizes["combined_pages"]
+    yield "retrieval", OFFSETS["retrieval"], scan
+    if core % 3 != 2:
+        yield "attention", OFFSETS["attention"], WORKSPACE_BYTES + 4096 + sizes["main_pages"]
+
+
+def _cache(binding, inputs, front, memories):
+    sparse = inputs["attention"]
+    sp, cp, _, _, _, keys, scales = inputs["index"]["history"]
+    placement = {owner: (0, owner) for owner in range(8)}
+    live = [(f"front.{name}[{owner}]", e) for name, fields in front.outputs.items() for owner, e in fields.items()]
+    writes = []
+    for name, size in _cache_sizes(inputs).items():
         for owner in range(4 if name == "main_pages" else 8):
             writes.append(
                 (
@@ -287,8 +318,8 @@ def deploy(
         config=config,
         pto_isa_root=pto_isa_root,
     )
+    front = input_window(binding, inputs, attention_frames=_c2_frames)
     memories = require_die(worker, device_ids)
-    front = input_window(binding, inputs)
     main, pages = _cache(binding, inputs, front, memories)
     projection = index_projection(inputs)
     norm = resident(worker, device_ids, front.outputs["norm"], (8, 64), "bf16", binding.completion)
@@ -397,6 +428,8 @@ def resident_outputs(binding, *, acceptance):
     if (
         acceptance["backend"] != "simpler-native-wsesim-layer-v1"
         or acceptance["layer"] != 2
+        or acceptance.get("case") != "l2_c2_full"
+        or "engram_y" in binding.outputs
         or acceptance["source_revision"] != SOURCE_REVISION
         or not acceptance["run_id"]
         or acceptance["outputs"].keys() != terminals

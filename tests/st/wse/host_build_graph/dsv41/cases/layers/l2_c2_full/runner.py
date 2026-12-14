@@ -34,6 +34,7 @@ from tests.st.wse.host_build_graph.dsv41.common.tensor_transfer import (
 )
 
 from ...common.task_barrier import check_layer
+from ...engram.runner import verify_handoff
 from . import application, golden
 
 
@@ -122,7 +123,7 @@ def run_case(case, work, *, capture=False, device_ids=(0, 1, 2, 3)):
             pto_isa_root=None,
             device_ids=device_ids,
         )
-        check_layer(binding, 2)
+        check_layer(binding, inputs.options["layer"])
         specs = fields(binding, expected)
         actual = collect(worker, binding, expected, specs=specs)
         checks = golden.check(actual, expected)
@@ -140,7 +141,10 @@ def run_case(case, work, *, capture=False, device_ids=(0, 1, 2, 3)):
         for name in ("index_to_scan", "selection_to_attention", "retrieval", "reuse"):
             if name in binding.stages:
                 routes[name] = binding.stages[name].verify(worker)
+        if "engram_y" in expected:
+            routes["engram"] = verify_handoff(worker, binding, inputs)
         evidence = dict(
+            layer=inputs.options["layer"],
             case=case,
             checks=checks,
             routes=routes,

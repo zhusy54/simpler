@@ -48,7 +48,11 @@ def tail_fields(binding, expected):
     specs = {}
     for name, value in expected.items():
         dtype = value.dtype.str
-        if name == "window":
+        if name == "engram_y":
+            endpoints = tuple(binding.outputs[name])
+            owners = list(range(80))
+            dtype = "bf16"
+        elif name == "window":
             endpoints = tuple(binding.outputs["window"])
             owners = sorted(binding.stages["front"].outputs["window"])
         elif name in ("selected", "weights"):
@@ -120,7 +124,7 @@ def measure(name, actual, expected):
         )
     if name in ("weights", "c2_state") or "_weight_" in name:
         atol, rtol, max_nrms = 1e-5, 1e-4, 0.008
-    elif name.endswith("_result"):
+    elif name == "engram_y" or name.endswith("_result"):
         atol, rtol, max_nrms = 0.002, 0.016, 0.008
     else:
         return dict(passed=bool(np.array_equal(actual, expected)), elements=int(expected.size), exact=True)

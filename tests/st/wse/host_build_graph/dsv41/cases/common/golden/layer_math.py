@@ -9,6 +9,7 @@
 
 """End-to-end CPU evaluation. Source weights, EP itinerary and incoming cache are logical inputs."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,7 @@ import numpy as np
 from tests.st.wse.host_build_graph.dsv41.common.deployment import EXPERT_UP
 from tests.st.wse.host_build_graph.dsv41.layers.sources import layer_sources
 
-from .attention import attend, c1_reuse_attention, read_bf16, update_window, window_projection, wo
+from .attention import attend, read_bf16, update_window, window_projection, wo
 from .expert_projection import expert_outputs
 from .experts import route_capacity
 from .gate import gate_reference
@@ -26,6 +27,7 @@ from .index_search import main_cache_encoding
 from .mix import hc_results
 from .numerics import bf16, mx_decode
 from .quant import quantize
+from .weights_reference import from_bf16
 
 
 def front(config, operands):
@@ -107,9 +109,10 @@ def updated_cache(y, ratio, start, table, pool, history, index_projection=None, 
     return dict(pool=pool, split_k=k, split_s=s, combined_k=both)
 
 
-def evaluate(inputs, *, attend=attend):
+def evaluate(inputs):
     cfg = inputs.options
     layer = cfg["layer"]
+    family, _, _ = layer_sources(layer)
     cache_dir = Path(cfg.get("rotated_cache_by_layer", {}).get(str(layer), cfg["cache_capture"]))
     x, mix, qa, qr = front(cfg, inputs.front)
     q, kv, cs, sn = window_projection(cfg, qr, mix["norm"], bf16_angles=True)
@@ -122,7 +125,7 @@ def evaluate(inputs, *, attend=attend):
         np.fromfile(cache_dir / "slots.bin", "<u4"),
     )
     outputs = {"window": window}
-    if layer == 0:
+    if family == "swa":
         visible, sink = inputs.sliding
         pool = None
         table = None
@@ -131,7 +134,7 @@ def evaluate(inputs, *, attend=attend):
         visible = inputs.attention["visible"]
         table = inputs.attention["table"]
         sink = inputs.attention["sink"]
-        if layer in (2, 20):
+        if family in ("c2_full", "c1_full"):
             updated = source_cache(cfg, mix["norm"], inputs.attention, inputs.index)
             outputs.update(updated)
             pool = updated["pool"]
@@ -247,10 +250,30 @@ def headers(rows, cap):
 
 def layer_reference(inp):
     layer = inp.options["layer"]
-    result = evaluate(inp, attend=c1_reuse_attention if layer == 25 else attend)
+    engram_y = None
+    if getattr(inp, "engram", None) is not None:
+        from . import engram as engram_golden  # noqa: PLC0415
+
+        operands, qr_gamma = inp.front
+        x = operands[0]
+        x = np.asarray(x if isinstance(x, np.ndarray) else getattr(x, "data", x))
+        if x.dtype.kind == "u" and x.dtype.itemsize == 2:
+            x = from_bf16(x)
+        mask = np.asarray(inp.engram["image_mask"])
+        if mask.shape != (engram_golden.TOKENS,) or mask.dtype != np.bool_:
+            raise ValueError("Expected boolean image mask [8]")
+        if mask.all():
+            residual = bf16(x)
+            engram_y = engram_golden.residual_shards(residual)
+        else:
+            engram_y = engram_golden.reference(dict(inp.engram, x=x))["y"]
+            shards = engram_y.reshape(engram_golden.OWNERS, *x.shape[:2], engram_golden.SHARD)
+            residual = shards.transpose(1, 2, 0, 3).reshape(x.shape)
+        inp = replace(inp, front=((residual, *operands[1:]), qr_gamma))
+    result = evaluate(inp)
     expected = tail_outputs(inp, result)
-    if layer == 0:
-        return expected
+    if engram_y is not None:
+        expected["engram_y"] = engram_y
     (family, _, _) = layer_sources(layer)
     if family.endswith("full") or family == "c1_reindex":
         expected["selected_positions"] = headers(result["ids"], 512)

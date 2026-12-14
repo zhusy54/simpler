@@ -1,7 +1,7 @@
 # l3_c2_reuse
 
 The contract comes from original wse-kernel-lib revision
-`b06542787993d48eab2c50700f06ae6680a7eaf6`, matching
+`a1b286696ed72bc6db07031d87a7c8bb2b36abaf`, matching
 `examples/dsv41/layers/l3_c2_reuse/tensor-shapes.md` and `application.py`.
 
 The full die has four Devices, each with 30 Cores and four PEs. Logical

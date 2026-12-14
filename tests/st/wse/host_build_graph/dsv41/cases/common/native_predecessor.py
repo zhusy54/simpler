@@ -60,7 +60,11 @@ def _compare(layer, case, actual, expected, records, references):
     return check(actual, expected)
 
 
-def _validate_records(layer, records, expected, topology):
+def _validate_records(layer, case, records, expected, topology):
+    if layer in (2, 14):
+        from ..layers.l2_c2_full.application import validate_records as validate_c2  # noqa: PLC0415
+
+        validate_c2(layer, case, records, expected, topology)
     if layer == 25:
         from ..layers.l25_c1_reuse.application import validate_records  # noqa: PLC0415
 
@@ -158,7 +162,7 @@ def export_layer(
         actual[name] = np.stack(observed)
         layout = {"layout": field["layout"]} if "layout" in field else {}
         records[name] = dict(owners=entries, reference=f"reference/{name}.npy", **layout)
-    _validate_records(layer, records, expected, topology)
+    _validate_records(layer, case, records, expected, topology)
     final_references = {name: field["final_reference"] for name, field in fields.items() if "final_reference" in field}
     checks = _compare(layer, case, actual, expected, records, final_references)
     if checks.keys() != records.keys() or any(not result["passed"] for result in checks.values()):
@@ -189,6 +193,20 @@ def export_layer(
     )
     (root / "native-layer.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
+
+
+def _check_c2_archive(root, outputs):
+    # A relabelled L14 manifest must not hide its Engram observation.
+    required = {entry["file"] for output in outputs.values() for entry in output["owners"]}
+    required.update(output["reference"] for output in outputs.values())
+    archived = {
+        path.relative_to(root).as_posix()
+        for folder in ("actual", "reference")
+        for path in (root / folder).rglob("*")
+        if path.is_file()
+    }
+    if required != archived:
+        raise ValueError("native predecessor C2 archive differs from the full observation set")
 
 
 class NativeProducer:
@@ -241,13 +259,15 @@ class NativeProducer:
             if sha(ref) != output["reference_sha256"]:
                 raise ValueError("native predecessor reference changed")
             expected[name] = np.load(ref, allow_pickle=False)
-        _validate_records(layer, meta["outputs"], expected, topology)
+        _validate_records(layer, meta.get("case"), meta["outputs"], expected, topology)
+        if layer in (2, 14):
+            _check_c2_archive(self.root, meta["outputs"])
         files = set()
         for name, output in meta["outputs"].items():
             values = []
             for entry in output["owners"]:
                 path = self._file(entry["file"])
-                if layer == 25:
+                if layer in (2, 14, 25):
                     stat = path.stat()
                     identity = stat.st_dev, stat.st_ino
                     if identity in files:

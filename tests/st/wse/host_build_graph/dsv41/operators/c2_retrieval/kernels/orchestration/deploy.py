@@ -135,14 +135,19 @@ class Deployment:
         )
 
 
-def _preflight_retrieval(inputs, memories, device_ids, workspace_offset):
-    """Enumerate source scan/cache bindings and private scan allocations."""
-    ratio, start = inputs["ratio"], inputs["start"]
+def scan_geometry(start, ratio):
     blocks = ((start + 8) // ratio + 7) // 8
     padded = 1 << (max(1, (blocks + 14) // 15) - 1).bit_length()
     local_k = min(512, padded * 8)
     local_b = min(2048, padded) if ratio == 1 else 0
     capacity = max(8 * padded, min(blocks * 8, 15 * local_k), min(blocks, 15 * local_b), 128)
+    return padded, capacity, local_k, local_b
+
+
+def _preflight_retrieval(inputs, memories, device_ids, workspace_offset):
+    """Enumerate source scan/cache bindings and private scan allocations."""
+    ratio, start = inputs["ratio"], inputs["start"]
+    padded, capacity, local_k, local_b = scan_geometry(start, ratio)
     live, cache_writes, internal_cache, scan_writes = [], [], [], []
     if "index_cache" in inputs:
         pages = inputs["index_cache"]
@@ -278,12 +283,8 @@ def deploy(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0, global_
         )
         global_offset = max(global_offset, (pool_offset + main["pool"]["nbytes"] + 63) // 64 * 64)
     outputs = cache_outputs(main, pages, page_tables=inputs.get("publish_pages", "cache_bindings" in inputs))
-    blocks = ((start + 8) // ratio + 7) // 8
-    padded = 1 << (max(1, (blocks + 14) // 15) - 1).bit_length()
-    local_k = min(512, padded * 8)
-    local_b = min(2048, padded) if ratio == 1 else 0
+    padded, capacity, local_k, local_b = scan_geometry(start, ratio)
     words = 2 + 2 * (local_k + local_b)
-    capacity = max(8 * padded, min(blocks * 8, 15 * local_k), min(blocks, 15 * local_b), 128)
     sp, cp = pages["split_table"], pages["combined_table"]
     linked = "scan_q" in inputs
     context = None if linked else scan_context(inputs)

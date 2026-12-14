@@ -1,7 +1,7 @@
 # l2_c2_full
 
 The contract comes from original wse-kernel-lib revision
-`b06542787993d48eab2c50700f06ae6680a7eaf6`, matching
+`a1b286696ed72bc6db07031d87a7c8bb2b36abaf`, matching
 `examples/dsv41/layers/l2_c2_full/tensor-shapes.md` and `application.py`.
 
 The full die has four Devices, each with 30 Cores and four PEs. Logical
@@ -52,3 +52,16 @@ for all Q/W producers. The index Run includes all writes to eight cache replicas
 before scan input redistribution and retrieval. All eight selection roots finish
 before 80 FA owners receive the 2052-byte records and start attention.
 See [task completion](../../common/tensor-shapes.md#task-completion).
+
+## L14 `with_engram`
+
+The `with_engram` case selects L14. [Engram](../../engram/tensor-shapes.md)
+uses the 80 dense HC owners. The BF16 `engram_y` view has shape
+`[80,8,256]`. HC QA and HC FFN both consume the same local residual
+addresses. The original floating check applies per owner with atol 0.002,
+rtol 0.016 and max_nrms 0.008. The original `l2_c2_full` case has no Engram
+input or output.
+
+The C2 manifest checks the case, layer number, logical owners and complete
+output set against the source itinerary and its route capacity. L3 accepts
+only L2 from `l2_c2_full`, including when L14 uses the same cache geometry.

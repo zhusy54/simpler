@@ -17,8 +17,13 @@ from tests.st.wse.host_build_graph.dsv41.cases.common.golden.layer_math import (
 
 from ...common.layer_outputs import check, measure
 
+CASE_LAYERS = {"l2_c2_full": 2, "with_engram": 14}
+
 
 def make_inputs(case):
+    if case not in CASE_LAYERS:
+        raise ValueError(case)
+    layer = CASE_LAYERS[case]
     options = {
         "cache_capture": str(generated("window-2")),
         "fa_sample": str(generated("c2")),
@@ -27,8 +32,8 @@ def make_inputs(case):
         "index_ratio": 2,
         "index_start": 1,
         "step_budget": 48000000000,
-        "source_layer": 2,
-        "layer": 2,
+        "source_layer": layer,
+        "layer": layer,
         "full_backbone_image": True,
         "stable_task_roster": True,
         "compressed_pool_offset": 2147483648,
