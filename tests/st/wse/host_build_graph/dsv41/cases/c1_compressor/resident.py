@@ -21,6 +21,7 @@ from simpler.task_interface import CallConfig
 from simpler_setup.runtime_builder import RuntimeBuilder
 from simpler_setup.tools.wse.group_trace import generate_group_trace
 from tests.st.wse.host_build_graph.dsv41.cases.common import hc_norm
+from tests.st.wse.host_build_graph.dsv41.cases.common.task_barrier import check_compressor
 from tests.st.wse.host_build_graph.dsv41.operators.c1_compressor import program
 from tests.st.wse.host_build_graph.dsv41.operators.hc_qa import program as hc_program
 
@@ -51,7 +52,7 @@ def run_resident_case(case, work, *, platform="wsesim", capture=False, device_id
         producer_entry = hc_program.register(worker, platform, build_dir=work / "build-producer", pto_isa_root=pin)
         worker.init()
         config = CallConfig()
-        config.enable_chip_swimlane = 2 if capture else 0
+        config.enable_chip_swimlane = 2 if capture else int(os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") == "1")
         config.output_prefix = str(work / "capture")
         count = 1 if case == "norm" else 2
         sources, values, readbacks, records = hc_norm.produce(
@@ -114,6 +115,7 @@ def run_resident_case(case, work, *, platform="wsesim", capture=False, device_id
                     assert route["foreign_gm_pe_spans"] > 0
                 transfers.append(dict(round=round_index, batch=batch, route=route))
                 routes.append(dict(round=round_index, batch=batch, **_routes(deployment)))
+        check_compressor(work / "capture", entry, device_ids, members, batches=2 * count, collect=False)
         # Original non-collect batches reuse one projection arena after consumption.
         assert len(deployment.metadata["batch_bindings"]) == count
         for batch, source_binding in enumerate(sources):

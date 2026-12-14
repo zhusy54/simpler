@@ -13,6 +13,11 @@ current batch's records, history, and untouched slots byte for byte. After each
 K batch completes, a device Gather immediately reads the batch's last 68 B
 record from both layouts on every owner.
 
+Each batch waits for all Q/W producers before preparing K. The complete
+cache writeback Run precedes the latest-record gather. All 120 owners
+participate in the gather. Only the probe reads data. Its completion
+precedes the next batch's reuse of the cache. See [task completion](../common/tensor-shapes.md#task-completion).
+
 | Output | Shape per owner | Dtype |
 | ------ | --------------- | ----- |
 | `compressed_pool` | `[384,320]` | u8 |

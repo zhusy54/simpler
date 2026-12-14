@@ -17,9 +17,9 @@ from pathlib import Path
 
 import numpy as np
 
+from ...common.deployment import SOURCE_REVISION
 from .layer_outputs import check
 
-SOURCE_REVISION = "ed99e05bfe42c985cd0ffe0b8bb44bb59f88b34c"
 BACKEND = "simpler-native-wsesim-layer-v1"
 
 

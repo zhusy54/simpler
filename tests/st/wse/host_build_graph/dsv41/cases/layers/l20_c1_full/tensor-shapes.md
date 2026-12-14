@@ -1,12 +1,14 @@
 # l20_c1_full
 
-This document preserves the source model shapes and logical owner numbering. Source Plan commands refer to kernel-lib; native execution uses the sibling test entry. The migration report records the actual native Device/Core bindings and transport differences.
+The kernel-lib contract is `b06542787993d48eab2c50700f06ae6680a7eaf6`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
 L20 produces the main KV, split and combined index K, per-query candidate blocks, valid counts, and this layer's TopID. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
 Compressor Task 81 passes the full normalized row to K and writes Bailu according to the main KV page table. K pipeline Task 132 preserves the 68 B record and writes index replicas according to both page tables within the same task. Each Q head consists of a 64 B codeword and a 4 B scale; each query has 32 scaled BF16 weights (64 B in total). The layer invokes `c1_retrieval` for a full scan and obtains both root-core results from the same `c1_retrieval_scan_and_select`; `selected_positions` goes to the `sparse_attn` deployed directly by the layer, while `candidate_blocks` and read-only combined K go to L24.
+
+The entire retrieval Run finishes before selection transfer. Each of the eight roots provides one 2052-byte header to ten FA owners. All transfers finish before sparse attention.
 
 The following is the device end-state view for `l20_c1_full`. Shapes include the capacity and padding actually observed in this case.
 

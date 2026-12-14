@@ -9,6 +9,7 @@
 
 """Source reticle geometry and native model validation shared by DSv4.1 operators."""
 
+SOURCE_REVISION = "b06542787993d48eab2c50700f06ae6680a7eaf6"
 RETICLES = 4
 ROWS = 5
 COLUMNS = 6

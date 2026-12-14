@@ -1,6 +1,6 @@
 # c2_index_qw
 
-The original contract is kernel-lib `905c503cf3446ca451de3b11add676dc61c4757e`.
+The original contract is kernel-lib `b06542787993d48eab2c50700f06ae6680a7eaf6`.
 Logical owner `r` binds physical Device `device_ids[r % 4]`, Core `r // 4`.
 The full source cases and comparison rules remain in `application.py` and `golden.py`.
 
@@ -21,11 +21,9 @@ Device/Core/address/extent. Same-Device consumers read that SRAM directly; only
 foreign consumers read common publication storage. W contributions remain rank-ordered
 0..79; Q owners 0..63 and W reducers 64..71 run concurrently after W publication.
 
-Source entry65 is lowered into W publication then concurrent Q/W completion. Entry68
-retains all 120 scan replicas and the original logical LI query assignment. C1 latent
-entry69 additionally lowers row normalization and cross-Device shard delivery into two
-completion-ordered phases. C2 optional prepare retains key projection, allreduce,
-gather, normalization/rotation/encoding and replica publication as explicit phases.
+Native phase 65 publishes 80 partial W shards. Phase 165 consumes these
+and completes all 64 Q and eight W owners. Each Device's phase 68 depends
+on the entire phase 165 group before any of the 120 readers consumes Q/W.
+See [task completion](../common/tensor-shapes.md#task-completion).
 
-This file records the source contract and candidate implementation. Numerical and
-synchronization execution of the fresh candidate is pending the validation owner.
+With key preparation enabled, phases 68, 168 and 268 produce four 68-byte records. The same Run finishes every split and combined cache replica write.

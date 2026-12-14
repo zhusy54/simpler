@@ -19,6 +19,7 @@ from simpler.task_interface import CallConfig
 
 from simpler_setup.runtime_builder import RuntimeBuilder
 from simpler_setup.tools.wse.group_trace import generate_group_trace
+from tests.st.wse.host_build_graph.dsv41.cases.common.task_barrier import check_cache_writeback
 from tests.st.wse.host_build_graph.dsv41.common.exchange import native as exchange
 from tests.st.wse.host_build_graph.dsv41.operators.c2_compressor import program as compressor
 from tests.st.wse.host_build_graph.dsv41.operators.c2_index_qw import program as indexer
@@ -71,7 +72,7 @@ def run_case(case, work, *, platform="wsesim", capture=False, device_ids=(0, 1, 
         gather = exchange.build(platform, build_dir=str(work / "build-gather"), pto_isa_root=pin)
         worker.init()
         config = CallConfig()
-        config.enable_chip_swimlane = 2 if capture else 0
+        config.enable_chip_swimlane = 2 if capture else int(os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") == "1")
         config.output_prefix = str(work / "capture")
         observations = []
 
@@ -86,6 +87,9 @@ def run_case(case, work, *, platform="wsesim", capture=False, device_ids=(0, 1, 
                 pin=pin,
                 config=config,
                 device_ids=device_ids,
+            )
+            check_cache_writeback(
+                work / "capture", device_ids, len(inputs["batches"]), compressed="latent" not in inputs
             )
             for run in runs:
                 deployment = run["index"]

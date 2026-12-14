@@ -2,7 +2,7 @@
 
 ## Source 120-Core deployment
 
-The working group uses the first 80 entries of the Runtime owner table and supports permutations from logical rank to physical owner. Each working Core receives local BF16 `X[8,64]` and transposed weights `Wpacked[64,512]`. The compute and gather tasks each dispatch 80 blocks. By default, 120 Cores are resident, and the remaining 40 Cores participate in Runtime stage barriers.
+The working group uses the first 80 entries of the Runtime owner table and supports permutations from logical rank to physical owner. Each working Core receives local BF16 `X[8,64]` and transposed weights `Wpacked[64,512]`. The compute and gather tasks each dispatch 80 blocks. The source deployment binds the task barrier to the same 80-member work scope. The other 40 resident Cores are outside this group.
 
 ## Inputs, shards and delivery
 
@@ -20,7 +20,11 @@ The four PEs on each row-owning Core encode adjacent groups of 128 channels. PE3
 
 Task 81 performs an 80-Core same-PE lane synchronization after projection and another after N32 block reduction. Result delivery writes only non-source blocks on the corresponding row owner. In standalone cases, each PE reads its published FP32 N128 once, rounds to BF16 RNE and reuses it in the Tile. The four PEs exchange N128 squared sums using four Core4 GMOV operations, each with one 128 B M16 Tile containing one valid FP32 value. Each PE adds in column order, computes the reciprocal RMS within the Tile, then multiplies by FP32 gamma and writes its own column segment using BF16 RNE. Per batch, projection reads on each row owner decrease from 4 KiB to 2 KiB.
 
-At the start of Task 82, Q source shards and each owner's BF16 latent source row have already been published. Source data is read-only during gathering; PEs write non-overlapping shards, and the Runtime stage boundary publishes results.
+For each collected batch the Host initializes Q shards. Task 81 publishes the BF16 latent rows.
+Task 82 on all 80 owners depends on completion of native phase 2 on all four Devices.
+Each collected batch owns a separate arena. In projection-only mode with `following`,
+the first Run completes all peer reads before the next upload can reuse the FP32 projection.
+See [task completion](../common/tensor-shapes.md#task-completion).
 
 Projection Cube Tiles use M32 and N8; FP32 reduction and gathering use M32; RMSNorm uses M16. SRAM tensors remain row-major.
 

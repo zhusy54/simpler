@@ -19,6 +19,7 @@ from simpler.task_interface import CallConfig
 from ....common.deployment import LI_GROUPS
 from ....multilayers.l20_l24_l25 import program
 from ...common.layer_outputs import collect, tail_fields
+from ...common.task_barrier import check_layer
 from ...layers.l20_c1_full.runner import fields as l20_fields
 from . import golden
 
@@ -120,6 +121,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
     checks = check(case, actual, expected)
     routes = {}
     for layer, child in binding.layers.items():
+        check_layer(child, layer, combine=True)
         routes[str(layer)] = dict(
             front=child.stages["front"].verify_routes(worker),
             gate=child.stages["gate"].verify(worker),

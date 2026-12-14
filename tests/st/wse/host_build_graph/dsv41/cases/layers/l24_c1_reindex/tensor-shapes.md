@@ -1,12 +1,12 @@
 # l24_c1_reindex
 
-This document preserves the source model shapes and logical owner numbering. Source Plan commands refer to kernel-lib; native execution uses the sibling test entry. The migration report records the actual native Device/Core bindings and transport differences.
+The kernel-lib contract is `b06542787993d48eab2c50700f06ae6680a7eaf6`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
 L24/28/32/36 consume L20 combined K and candidates for rescoring. L24 records the L20 outputs actually read and publishes the IDs for this run. Outputs are collected separately in four routed/shared slots; the four roots are 0, 30, 60, 90.
 
-Case result for this run: `l24_c1_reindex` PASS.
+All 120 readers wait for the complete Q/W group. Its Run finishes before scan inputs move to LI geometry and reindex starts.
 
 The following is the device end-state view for `l24_c1_reindex`. Shapes include the capacity and padding actually observed in this case.
 

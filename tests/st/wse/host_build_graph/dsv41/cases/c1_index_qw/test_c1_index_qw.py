@@ -19,6 +19,7 @@ from simpler import Worker
 from simpler.task_interface import CallConfig
 
 from simpler_setup.tools.wse.group_trace import generate_group_trace
+from tests.st.wse.host_build_graph.dsv41.cases.common.task_barrier import check_projection
 from tests.st.wse.host_build_graph.dsv41.common import index_qw as qw
 from tests.st.wse.host_build_graph.dsv41.operators.c1_index_qw import program
 
@@ -131,6 +132,7 @@ def check_routes(worker, deployment):
 def check_sync(path, deployment):
     if os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") != "1":
         return {"status": "not requested"}
+    check_projection(path, deployment["device_ids"])
     trace = generate_group_trace(path)
     metadata = trace["metadata"]
     assert metadata["status"] == "complete", metadata

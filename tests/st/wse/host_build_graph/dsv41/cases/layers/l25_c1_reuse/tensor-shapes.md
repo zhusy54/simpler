@@ -9,7 +9,7 @@ Each of the remaining 15 C1 layers consumes the latest index and L20 compressed 
 The existing `l25_c1_reuse` case runs the device and computes reference outputs from the same `LayerSample`. L25 `golden.py`
 converts inputs to logical arrays and reuses the math shared with standalone operators under `examples/dsv41/golden/`: mHC, Q/KV projection,
 window update, C1 Reuse Attention, WO, and Gate. Activations, expert IDs, and weights from Gate
-feed four slots. The standalone case follows kernel-lib `ed99e05bfe42c985cd0ffe0b8bb44bb59f88b34c`.
+feed four slots. The standalone case follows kernel-lib `b06542787993d48eab2c50700f06ae6680a7eaf6`.
 Its Gate uses `DSV41_GATE_RECIPES_DISPATCH` for local routed rows with upward-rounded MX32 scales.
 Cross-rank requests use the sample’s prequantized FP8 and scale bytes. The shared slot retains OCP quantization
 and the original local request order. `DSV41_FFN_RECIPES_BF16` rounds Gate and Up to BF16 before SwiGLU.

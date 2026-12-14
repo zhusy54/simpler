@@ -18,6 +18,7 @@ from simpler import Worker
 from simpler.task_interface import CallConfig
 
 from simpler_setup.runtime_builder import RuntimeBuilder
+from tests.st.wse.host_build_graph.dsv41.cases.common.task_barrier import check_compressor
 from tests.st.wse.host_build_graph.dsv41.operators.c1_compressor import program
 from tests.st.wse.host_build_graph.dsv41.operators.c1_compressor.kernels.orchestration import layout as L
 
@@ -143,7 +144,7 @@ def run_case(case, work, *, platform="wsesim", capture=False, device_ids=(0, 1, 
                 device_ids=device_ids,
             )
             config = CallConfig()
-            config.enable_chip_swimlane = 2 if capture else 0
+            config.enable_chip_swimlane = 2 if capture else int(os.environ.get("SIMPLER_WSE_CAPTURE_SYNC") == "1")
             config.output_prefix = str(work / "capture")
             result = {}
             for batch in range(len(inputs["batches"])):
@@ -153,6 +154,9 @@ def run_case(case, work, *, platform="wsesim", capture=False, device_ids=(0, 1, 
                 if deployment.transfers is not None:
                     deployment.transfers.verify(worker)
                 route = _routes(deployment)
+            check_compressor(
+                work / "capture", entry, device_ids, inputs["members"], batches=len(inputs["batches"]), collect=True
+            )
             (work / "routes.json").write_text(json.dumps(route, indent=2))
             # Every source-declared collected copy is exact against its first replica.
             for name, value in result.items():

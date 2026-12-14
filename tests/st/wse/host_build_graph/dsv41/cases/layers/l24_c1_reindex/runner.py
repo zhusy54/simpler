@@ -19,6 +19,7 @@ from ....common.deployment import LI_GROUPS
 from ....layers.l24_c1_reindex import program
 from ...common.layer_outputs import check, collect, tail_fields
 from ...common.native_predecessor import export_layer, target_fingerprint
+from ...common.task_barrier import check_layer
 from . import golden
 
 
@@ -59,6 +60,7 @@ def run_with_worker(worker, case, work, *, built=None, config=None, pto_isa_root
         pto_isa_root=pto_isa_root,
         device_ids=device_ids,
     )
+    check_layer(binding, 24)
     specs = fields(binding, expected)
     actual = collect(worker, binding, expected, specs=specs)
     checks = check(actual, expected)

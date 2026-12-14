@@ -33,6 +33,7 @@ from tests.st.wse.host_build_graph.dsv41.common.tensor_transfer import (
     Endpoint,
 )
 
+from ...common.task_barrier import check_layer
 from . import application, golden
 
 
@@ -121,6 +122,7 @@ def run_case(case, work, *, capture=False, device_ids=(0, 1, 2, 3)):
             pto_isa_root=None,
             device_ids=device_ids,
         )
+        check_layer(binding, 2)
         specs = fields(binding, expected)
         actual = collect(worker, binding, expected, specs=specs)
         checks = golden.check(actual, expected)

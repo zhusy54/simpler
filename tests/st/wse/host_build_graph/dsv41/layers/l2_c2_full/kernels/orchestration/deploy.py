@@ -18,7 +18,7 @@ from simpler.task_interface import DataType
 
 from .....common import host_binding, tensor_transfer
 from .....common.c1_cache import bind_index_cache, bind_main_cache
-from .....common.deployment import LI_GROUPS, coordinate, require_die
+from .....common.deployment import LI_GROUPS, SOURCE_REVISION, coordinate, require_die
 from .....operators.c2_compressor import program as compressor
 from .....operators.c2_index_qw import program as index_qw
 from .....operators.c2_retrieval.kernels.orchestration.deploy import (
@@ -392,9 +392,15 @@ def deploy(
 
 def resident_outputs(binding, *, acceptance):
     """Retain real L2 storage for a successor after complete numerical acceptance."""
+    terminals = binding.outputs.keys() - {"main_cache", "index_cache"}
+    terminals.update(("compressed_pool", "compressed_pages", "split_k", "split_s", "combined_k", "combined_pages"))
     if (
         acceptance["backend"] != "simpler-native-wsesim-layer-v1"
         or acceptance["layer"] != 2
+        or acceptance["source_revision"] != SOURCE_REVISION
+        or not acceptance["run_id"]
+        or acceptance["outputs"].keys() != terminals
+        or acceptance["comparisons"].keys() != terminals
         or acceptance["status"] != "PASS"
     ):
         raise ValueError("L2 resident handoff requires its complete native layer acceptance")
@@ -421,7 +427,7 @@ def resident_outputs(binding, *, acceptance):
         storage=binding,
         completion=binding.completion,
         layer=2,
-        source_revision="905c503cf3446ca451de3b11add676dc61c4757e",
+        source_revision=acceptance["source_revision"],
         selection_run_id=acceptance["run_id"],
         pool_run_id=acceptance["run_id"],
         home_tensors=pool["home_tensors"],
