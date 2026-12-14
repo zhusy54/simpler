@@ -1,7 +1,7 @@
 # l2_c2_full
 
 The contract comes from original wse-kernel-lib revision
-`0daa09741e6e3dc8af6109c872d9f2e82e34479e`, matching
+`3ce84d595843113fc72aaddb877700b474ba7b99`, matching
 `examples/dsv41/layers/l2_c2_full/tensor-shapes.md` and `application.py`.
 
 The full die has four Devices, each with 30 Cores and four PEs. Logical

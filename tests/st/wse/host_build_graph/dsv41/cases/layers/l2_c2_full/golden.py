@@ -21,11 +21,11 @@ from ...common.layer_outputs import check, measure
 CASE_LAYERS = {"l2_c2_full": 2, "with_engram": 14}
 
 
-def make_inputs(case):
+def input_options(case):
     if case not in CASE_LAYERS:
         raise ValueError(case)
     layer = CASE_LAYERS[case]
-    options = {
+    return {
         "cache_capture": str(generated("window-2")),
         "fa_sample": str(generated("c2")),
         "connected_index": True,
@@ -45,7 +45,10 @@ def make_inputs(case):
         "c2_compressor_cube": True,
         "index_key_cube": True,
     }
-    return with_index_history(sample(options))
+
+
+def make_inputs(case):
+    return with_index_history(sample(input_options(case)))
 
 
 __all__ = ["make_inputs", "reference", "check", "measure"]

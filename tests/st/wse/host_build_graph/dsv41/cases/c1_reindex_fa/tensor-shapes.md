@@ -17,7 +17,14 @@ The Host converts the standalone logical FP32 weights to BF16 once.
 Linked L24 inputs use the 64-byte resident BF16 row directly. Single-row
 and eight-row Q views use byte strides 0 and 2176 respectively.
 
-`score_rounding_top512` covers the precision boundary of the old rearrangement. Compute multiply-adds per head in FP32, then round to BF16. Positions 511 and 512 tie on this path, so the smaller ID, 511, is selected.
+`score_rounding_top512` tests the Top-512 boundary. The first head adds
+`-2^-25` at position 511. The BF16 fused multiply-add chain gives 1.0078125
+and 1.015625 at positions 511 and 512 respectively. Position 512 enters the
+result. This case checks the exact selection order and the original
+per-owner attention bounds. The other cases check valid Top-512 membership
+and compare online sparse attention with absolute tolerance 0.003, relative
+tolerance 0.03 and zero outliers. Each of the two outputs triggers the full
+operator comparison.
 
 The following device final-state views are for `fixed_batch`. Shapes include the capacity and padding actually observed by this case.
 
@@ -28,24 +35,21 @@ The following device final-state views are for `fixed_batch`. Shapes include the
 
 [Physical coordinates, data types and address lookup](../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses) · [Deployment](../../operators/c1_reindex_fa/kernels/orchestration/deploy.py)
 
-## Current source scoring implementation and task boundaries (2026-12-07)
+## Scoring and task boundaries
 
-Preserve the QK direction: Q is `[32 heads,128]`, K is `[128,32 positions]`,
-and the FP32 product is `[32 heads,32 positions]`. First use `TSTORE` to write the complete product to each PE's
-workspace, then use `TLOAD` head by head to load rows `[1,32]` and convert to M32 layout; next use `TMULS`
-to multiply by that head's weight and `TADD` to accumulate. Preserve the positive-value condition and per-head BF16 rounding. This version explicitly retains
-a memory round trip for the complete intermediate matrix and must not be described as writing back only final scores.
+Q is `[32 heads,128]`, K is `[128,32 positions]` and their FP32 product
+is `[32 heads,32 positions]`. Each PE stores that product in its own workspace
+with `TSTORE`. For each head, `TLOAD` loads a `[1,32]` M32 row, `TMAXS` applies
+ReLU and `TCVT` converts to BF16. `TEXPANDS` broadcasts the head's BF16 weight.
+`TFMA` accumulates in head order 0 through 31, rounding to BF16 after each
+fused operation. A final `TCVT` converts scores to FP32.
 See [score_scan_stripe](../../operators/c1_reindex_fa/kernels/incore/kernel.cpp).
 
-The `prepare_query()` call has been removed. Q retains original code copying and scale separation; K restores
-scalar nibble packing of the right operand, expanding each batch from 16 to 32 positions. Each PE still prepares its own operands; shared Q
-has not been implemented, and there is no claim that all scalar preparation has been eliminated. Each PE uses 4480 B of workspace, with 8192 B still allocated.
-Using `TPARTVIEW` directly to split M32 results into `[1,32]` rows does not satisfy the SDK storage-sharding contract;
-the current source uses `TSTORE/TLOAD` and no longer uses `TGATHER`. A logical row does not imply a physically compact layout; performance requires measurement.
-
-The 4096 B product buffer reuses workspace offset 0; Q/K have already been loaded into registers at this point, so original staged data is no longer used.
-The next batch's K is repacked before loading, while Q registers are reused between batches. Final 128 B scores reside at offset
-4352, without overlapping the product buffer; each PE has independent workspace, with unchanged allocation size.
+Each PE copies Q codes and scales separately and packs K nibbles for
+32 positions. The workspace uses 4480 of the allocated 8192 bytes per PE.
+The 4096-byte product at offset zero reuses the operand staging space after
+loading Q and K. Each subsequent batch repacks K and reuses the Q registers.
+The final 128 bytes of scores start at offset 4352.
 
 Preparation, scoring, selection, gathering and merging still execute inside ID 75 `scan_and_select`.
 History, score and summary publication synchronization and cross-Core gather are retained; empty shards publish zero counts and participate in communication.

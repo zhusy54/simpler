@@ -11,8 +11,9 @@ results.
 
 Reduced values round to BF16 before squaring in FP32. Each 32-channel
 quarter uses five adjacent tree levels. The four sums combine as
-`(s0+s1)+(s2+s3)`. RMSNorm uses epsilon `1e-6`. The last 64 channels
-rotate adjacent pairs with separate FP32 operations, then round to BF16.
+`(s0+s1)+(s2+s3)`. RMSNorm uses epsilon `1e-20`. Sine and cosine
+round to BF16, then expand to FP32. The last 64 channels rotate adjacent
+pairs with separate FP32 operations, then round to BF16.
 The default `single_pe_sram` build places Norm and RoPE on PE0.
 The `four_pe` build distributes the quarters over four PEs. A Block
 barrier publishes each row before the four PEs read their assigned data.
@@ -35,8 +36,10 @@ External complete padded X bindings use a bounded transfer.
 The result owner exports FP32 partials, BF16 RoPE and output views,
 and `[rows,68]` U8 records. In Indexer mode 2, output aliases RoPE.
 Each PE quantizes its own 32 channels directly with nearest-even FP4.
-Modes 0 and 1 retain the explicit Hadamard path and its quantization
-rules. Standalone `key_midpoints` checks the mode-specific tie behavior.
+Modes 0 and 1 apply the explicit Hadamard transform and scale.
+All modes encode signed zero and round ties to the even E2M1 code.
+An E8M0 exponent of 254 uses the subnormal reciprocal `2^-127`.
+Standalone `key_midpoints` checks the tie behavior and adjacent values.
 The C2 writeback case separately checks direct RoPE midpoints.
 
 ## Cache publication
@@ -49,3 +52,13 @@ The split and combined layouts use independent 128-row page maps.
 Each combined block stores eight code rows followed by eight scale rows
 in 544 bytes. Every destination write completes before consumers read
 the new records or a later batch reuses storage.
+
+## Precision checks
+
+Each run first checks every exposed tensor exactly. The five postprocess
+or four pipeline observations then share one independent Recipes CPU
+check. RoPE, transformed outputs and dequantized records
+use absolute tolerance 0.01, relative tolerance 1/128 and a 0.005 error
+fraction. Packed records and standalone payloads have separate 0.01
+byte budgets. Standalone scales are exact. The pipeline partial uses
+absolute and relative tolerances of 0.001 with no failing elements.

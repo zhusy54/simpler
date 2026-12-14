@@ -63,7 +63,7 @@ def reference(inputs):
     partials = [wk_partial(decode(ki["x"][:, b : b + 64]), decode(ki["wk"][:, b : b + 64])) for b in range(0, 512, 64)]
     reduced = sum_partials(partials)
     _, rope, _, output = k_postprocess(reduced, decode(ki["gamma"]), ki["sine"], ki["cosine"], decode(ki["ht"]))
-    k_records = quantize_k(output, standalone=ki["quant_mode"] == 0)
+    k_records = quantize_k(output)
     return dict(
         q_records=q_records,
         head_weights=head_weights,

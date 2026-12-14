@@ -8,11 +8,11 @@ operators with their own placement and live cache bindings.
 ## Q
 
 The QA normalization entry publishes 80 source shards,
-each E4M3[1,128]+E8M0[1,4], forming [8,1280]+[8,40]. Q consumes them directly. See the [input contract](../q/tensor-shapes.md#pr12-quant_q_b-input)
-and [real-producer composition](https://github.com/zhusy54/wse-kernel-lib/blob/0daa09741e6e3dc8af6109c872d9f2e82e34479e/examples/dsv41/cases/qa_norm_indexer_q/tensor-shapes.md).
+each E4M3[1,128]+E8M0[1,4], forming [8,1280]+[8,40]. Q consumes them directly. See the [input contract](../q/tensor-shapes.md#qr-and-projection)
+and [real-producer composition](https://github.com/zhusy54/wse-kernel-lib/blob/3ce84d595843113fc72aaddb877700b474ba7b99/examples/dsv41/cases/qa_norm_indexer_q/tensor-shapes.md).
 
 Let Q be query_count (1..8), R be qr_width (128 or 1280), H be heads (1..32),
-D=128 and N=H*D. `operators/q/golden.py` creates seeded logical inputs. Numerical
+D=128 and N=H*D. `cases/q/golden.py` creates seeded logical inputs. Numerical
 references are in `cases/common/golden/q_reference.py`.
 
 | Tensor | Type | Logical / physical format |
@@ -59,8 +59,10 @@ not execute those numerical producers in the Q image.
 
 The K pipeline projects eight K64 shards to 128 channels on the first
 eight Cores of child zero. The ordered FP32 sum feeds BF16 rounding,
-RMSNorm with epsilon `1e-6`, and RoPE with FP32 sine and cosine. K and Q
-share the transform and quantization basis. L20 supplies eight latent
+RMSNorm with epsilon `1e-20`, and RoPE with BF16-rounded sine and cosine
+expanded to FP32. Both K postprocessing paths preserve signed zero in
+nearest-even E2M1 encoding, including explicit Hadamard transforms.
+K and Q share the transform and quantization basis. L20 supplies eight latent
 rows and C2 supplies four. The K entry pads the physical operand while
 only valid rows produce 68-byte records. The publisher writes both
 layouts on each of eight owners. The [K case](../k/tensor-shapes.md)

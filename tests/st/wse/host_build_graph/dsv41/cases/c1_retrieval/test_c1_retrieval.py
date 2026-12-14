@@ -16,9 +16,9 @@ import pytest
 from simpler import Worker
 from simpler.task_interface import CallConfig
 
+from tests.st.wse.host_build_graph.dsv41.cases.c1_candidate_capacity import application as capacity
+from tests.st.wse.host_build_graph.dsv41.cases.common.native_validation import check_groups
 from tests.st.wse.host_build_graph.dsv41.common.c1_cache import bind_index_cache, bind_main_cache
-from tests.st.wse.host_build_graph.dsv41.operators.c1_retrieval.kernels.orchestration.deploy import deploy
-from tests.st.wse.host_build_graph.dsv41.operators.c1_retrieval.program import build_program
 
 from . import application
 
@@ -51,9 +51,13 @@ def _run_whole_operator(case, tmp_path, st_platform, st_device_ids, native_profi
     assert native_profile["hardware"]["pe_per_core"] == 4
     devices = tuple(st_device_ids)
     assert st_platform == "wsesim" and len(devices) == 4
-    program = build_program(tmp_path / "build", pto_isa_root=None)
     worker = Worker(level=3, platform=st_platform, runtime="host_build_graph", device_ids=devices, num_sub_workers=0)
+    scenario = capacity if case == "candidate_capacity" else application
+    scenario_case = "capacity" if scenario is capacity else case
+    program = scenario.build_program(tmp_path / "build", pto_isa_root=None)
     views = {}
+    outputs = {}
+    checks = []
     try:
         worker.init()
         for child in range(4):
@@ -93,7 +97,7 @@ def _run_whole_operator(case, tmp_path, st_platform, st_device_ids, native_profi
                 )
                 bound_inputs = dict(inputs, main_cache=main, index_cache=pages)
                 global_offset = 0x100000000
-            deployment = deploy(worker, bound_inputs, device_ids=devices, global_offset=global_offset)
+            deployment = scenario.deploy(worker, bound_inputs, device_ids=devices, global_offset=global_offset)
             handles = program.register(worker, deployment)
             previous = {}
             evidence = []
@@ -124,16 +128,25 @@ def _run_whole_operator(case, tmp_path, st_platform, st_device_ids, native_profi
             (tmp_path / "evidence.json").write_text(
                 json.dumps(dict(case=case, generations=2, evidence=evidence), indent=2) + "\n"
             )
-            return {name: np.stack([fields[owner] for owner in sorted(fields)]) for name, fields in views.items()}
+            outputs.update(
+                {name: np.stack([fields[owner] for owner in sorted(fields)]) for name, fields in views.items()}
+            )
+            return outputs
+
+        groups = {}
 
         def compare(actual, expected=None, *, final_check=None):
+            name = next(name for name, value in outputs.items() if value is actual)
             if final_check is not None:
-                errors, _ = application.final_checks[final_check](case, views)
-                assert not errors, "\n".join(errors)
+                groups.setdefault(final_check, []).append(name)
             else:
+                assert actual.dtype == expected.dtype
                 np.testing.assert_array_equal(actual, expected)
+                checks.append(dict(output=name, check="exact", elements=actual.size))
 
-        application.example(case, run, compare)
+        scenario.example(scenario_case, run, compare)
+        checks.extend(check_groups(scenario_case, scenario.final_checks, groups, views))
+        (tmp_path / "checks.json").write_text(json.dumps(checks, indent=2) + "\n")
     finally:
         worker.close()
 

@@ -21,7 +21,7 @@ from tests.st.wse.host_build_graph.dsv41.operators.k import program as k
 from . import golden
 
 INTERFACE_VERSION = 2
-cases = ("single_page", "cross_page_two_batches")
+cases = ("single_page", "cross_page_two_batches", "key_midpoints")
 CACHE_OWNERS = (2, 5, 18, 26, 44, 65, 89, 110)
 PROBE_OWNER = 114
 INDEX_OFFSETS = dict(

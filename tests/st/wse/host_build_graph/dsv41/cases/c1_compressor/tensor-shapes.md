@@ -37,3 +37,13 @@ The following device final-state views are for `fixed_batch`. Shapes include the
 | `q_gather` | `[8, 2176]` | u8 | 80 working Cores |
 
 [Physical coordinates, data types and address lookup](../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses) · [Deployment](../../operators/c1_compressor/kernels/orchestration/deploy.py)
+
+## Precision
+
+The independent CPU projection uses FP64 accumulation and rounds to FP32.
+RMSNorm uses epsilon `1e-20`. The per-owner comparisons are followed by one
+logical precision check across all registered outputs. For the logical projection the
+absolute and relative tolerances are both 0.001, with zero errors allowed.
+For normalized BF16 output they are 0.0001 and 1/128, with at most
+`round(0.005 * elements)` errors. Query bytes and agreement across all
+80 copies of each collected output are exact for every batch.

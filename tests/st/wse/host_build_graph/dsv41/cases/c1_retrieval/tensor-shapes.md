@@ -22,7 +22,13 @@ For standalone deployment, the Host first prepares read-only pages and rounds sc
 
 The L20 Compressor writes the main KV pool, while the K pipeline publishes index pages and directly binds the existing 2176 B query record on each Core and 64 B of weights per query. The complete layer explicitly deploys [sparse_attn](../sparse_attn/tensor-shapes.md) after `c1_retrieval_scan_and_select`, consuming positions selected by that same scan and the main pool written by Compressor.
 
-Standalone cases validate device-generated selected positions, candidate blocks, scan weights and attention. Writeback bytes are accepted in the [dedicated C1 cache writeback cases](https://github.com/zhusy54/wse-kernel-lib/blob/0daa09741e6e3dc8af6109c872d9f2e82e34479e/examples/dsv41/cases/c1_cache_writeback/tensor-shapes.md). The following final-state views are for `fixed_batch`; shapes include the capacity and padding actually observed by this case.
+Standalone cases check position and candidate headers against independent
+scores. Every scan weight is checked exactly and again by the logical
+precision check. The `history_513` case also checks visible scores on every
+stripe. The [capacity alias](../c1_candidate_capacity/tensor-shapes.md)
+uses the same implementation and checks as `candidate_capacity`.
+The [cache writeback cases](../c1_cache_writeback/tensor-shapes.md) verify the
+two page layouts. The following final-state views are for `fixed_batch`.
 
 | Final-state tensor | Observed shape per owner | dtype | Physical owner |
 | ------------------ | ------------------------ | ----- | -------------- |

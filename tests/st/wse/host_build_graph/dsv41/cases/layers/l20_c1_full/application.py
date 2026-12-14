@@ -14,7 +14,18 @@ from . import golden
 
 INTERFACE_VERSION = 2
 cases = ("l20_c1_full",)
-__all__ = ["build", "deploy", "example", "cases"]
+__all__ = ["build", "deploy", "example", "cases", "final_checks"]
+
+
+# These records are published to downstream layers.
+HANDOFF_EXACT = (
+    "selected_positions",
+    "candidate_blocks",
+    "compressed_pool",
+    "compressed_pages",
+    "combined_pages",
+    "split_s",
+)
 
 
 def example(case, run, compare):
@@ -22,9 +33,9 @@ def example(case, run, compare):
     expected = golden.reference(inputs)
     actual = run(inputs)
     for name, value in expected.items():
-        if name in ("weights", "c2_state") or "_weight_" in name:
-            compare(actual[name], value, atol=1e-5, rtol=1e-4, max_nrms=0.008)
-        elif name.endswith("_result"):
-            compare(actual[name], value, atol=0.002, rtol=0.016, max_nrms=0.008)
-        else:
+        if name in HANDOFF_EXACT:
             compare(actual[name], value)
+        compare(actual[name], final_check="layer_precision")
+
+
+final_checks = {"layer_precision": golden.check_precision}

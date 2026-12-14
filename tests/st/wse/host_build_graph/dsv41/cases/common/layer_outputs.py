@@ -114,6 +114,20 @@ def collect(worker, binding, expected, *, specs=None):
     return actual
 
 
+def measure_owner(value, ref, *, atol, rtol, max_nrms):
+    """Use the original reference dtype for pointwise limits and FP64 for the difference and norms."""
+    delta = value.astype("f8") - ref
+    norm = float(np.linalg.norm(ref.astype("f8")))
+    distance = float(np.linalg.norm(delta))
+    bad = int(np.count_nonzero(np.abs(delta) > atol + rtol * np.abs(ref)))
+    return dict(
+        passed=bool(np.isfinite(delta).all() and not bad and distance <= max_nrms * norm),
+        bad=bad,
+        nrms=distance / norm if norm else (float("inf") if distance else 0.0),
+        max_abs=float(np.max(np.abs(delta), initial=0)),
+    )
+
+
 def measure(name, actual, expected):
     if actual.shape != expected.shape or actual.dtype != expected.dtype:
         return dict(
@@ -128,24 +142,10 @@ def measure(name, actual, expected):
         atol, rtol, max_nrms = 0.002, 0.016, 0.008
     else:
         return dict(passed=bool(np.array_equal(actual, expected)), elements=int(expected.size), exact=True)
-    owners = []
-    for owner in range(len(expected)):
-        observed = actual[owner].astype("f8")
-        reference = expected[owner].astype("f8")
-        delta = np.abs(observed - reference)
-        bad = int(np.count_nonzero(delta > atol + rtol * np.abs(reference)))
-        norm = float(np.linalg.norm(reference.ravel()))
-        error = float(np.linalg.norm(delta.ravel()))
-        nrms = error / norm if norm else (0.0 if not error else float("inf"))
-        owners.append(
-            dict(
-                owner=owner,
-                passed=bool(np.isfinite(delta).all() and bad == 0 and error <= max_nrms * norm),
-                bad=bad,
-                nrms=nrms,
-                max_abs=float(delta.max(initial=0)),
-            )
-        )
+    owners = [
+        dict(owner=owner, **measure_owner(value, ref, atol=atol, rtol=rtol, max_nrms=max_nrms))
+        for owner, (value, ref) in enumerate(zip(actual, expected, strict=True))
+    ]
     return dict(
         passed=all(owner["passed"] for owner in owners),
         elements=int(expected.size),
@@ -162,6 +162,44 @@ def check(actual, expected):
             f"source output names differ: missing={set(expected) - set(actual)}, extra={set(actual) - set(expected)}"
         )
     return {name: measure(name, actual[name], value) for name, value in expected.items()}
+
+
+def check_c1(application, case, actual, expected, owners, *, provenance=None):
+    """Keep both comparisons when one output is also an exact handoff."""
+    if case not in application.cases or actual.keys() != expected.keys():
+        raise ValueError("C1 source case or output set differs")
+    views = assemble(actual, owners, {})
+    checks = {name: {} for name in expected}
+    for name in application.HANDOFF_EXACT:
+        checks[name]["exact"] = measure(name, actual[name], expected[name])
+
+    observations = {}
+    errors, _ = application.final_checks["layer_precision"](
+        case,
+        views,
+        observations=observations,
+        provenance=provenance,
+        exported=expected if provenance is not None else None,
+    )
+    if errors and not expected.keys() <= observations.keys():
+        raise ValueError("native predecessor layer precision omitted outputs")
+    for name, tests in checks.items():
+        tests["layer_precision"] = observations.pop(name)
+        if name in ("split_k", "combined_k"):
+            for field in ("unchanged", "replicas", "dequant"):
+                key = f"{name}_{field}"
+                if key not in observations:
+                    raise ValueError(f"native predecessor layer precision omitted {key}")
+                tests[key] = observations.pop(key)
+    if observations:
+        raise ValueError(f"unassigned layer precision checks: {sorted(observations)}")
+    results = {
+        name: dict(passed=all(test["passed"] for test in tests.values()), checks=tests)
+        for name, tests in checks.items()
+    }
+    if errors and all(result["passed"] for result in results.values()):
+        raise ValueError("C1 per-output verdict differs from the final check")
+    return results
 
 
 def verify_indexer(binding):

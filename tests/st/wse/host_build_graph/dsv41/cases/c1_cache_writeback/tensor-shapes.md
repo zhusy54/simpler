@@ -13,3 +13,8 @@ The 120-Core scenario composes the C1 Compressor and K pipeline. It compares the
 | `combined_k` | [48, 544] u8 | Same cache owners |
 
 `single_page` starts at logical position 8. `cross_page_two_batches` starts at 125 and appends at 133 to the same allocations. Three different page permutations map logical positions to the main, split and combined caches. After each K task, a device gather reads the last new record from both layouts on every target. All published bytes and untouched cache bytes are compared exactly.
+
+`key_midpoints` starts at logical position 8. Its compressor emits unit latent
+rows, and the connected K projection supplies FP4 midpoint, neighboring BF16,
+and signed-zero inputs. The case checks both packed cache layouts, the scale
+bytes, and the immediate reads from all replicas.

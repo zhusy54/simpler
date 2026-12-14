@@ -9,18 +9,15 @@
 
 from . import golden
 
-cases = ("fixed_batch", "history_513", "history_16401", "score_rounding_top512")
+INTERFACE_VERSION = 2
+cases = golden.CASES
 
 
 def example(case, run, compare):
     inputs = golden.make_inputs(case)
     actual = run(inputs)
-    compare(actual["selected_positions"], final_check="selection_and_attention")
-    compare(actual["attention"], final_check="selection_and_attention")
+    compare(actual["selected_positions"], final_check="operator_precision")
+    compare(actual["attention"], final_check="operator_precision")
 
 
-def check_selection(case, views):
-    return golden.selection_reference(golden.make_inputs(case), views)
-
-
-final_checks = {"selection_and_attention": check_selection}
+final_checks = {"operator_precision": golden.check_precision}

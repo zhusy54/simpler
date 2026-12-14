@@ -18,12 +18,11 @@ from simpler_setup.kernel_compiler import KernelCompiler
 HERE = Path(__file__).parent
 
 
-def build_program(work_dir, online=False, *, pto_isa_root=None):
+def build_program(work_dir, *, pto_isa_root=None):
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     compiler = KernelCompiler("wsesim")
     # Both source entry modes share the same native object; binding metadata selects one.
-    del online
     incore = compiler.compile_incore(
         str(HERE / "kernels/incore/kernel.cpp"),
         core_type="",

@@ -16,11 +16,16 @@ import pytest
 from simpler import Worker
 from simpler.task_interface import CallConfig
 
+from tests.st.wse.host_build_graph.dsv41.cases.common.golden.index_search import dequant
+from tests.st.wse.host_build_graph.dsv41.cases.common.golden.numerics import bf16, bf16_fma
+from tests.st.wse.host_build_graph.dsv41.cases.common.golden.retrieval import ordered_ids, rounding_recheck_sample
+from tests.st.wse.host_build_graph.dsv41.cases.common.native_validation import check_groups
 from tests.st.wse.host_build_graph.dsv41.common.deployment import FA_GROUPS
 from tests.st.wse.host_build_graph.dsv41.operators.c1_reindex_fa.kernels.orchestration.deploy import deploy
 from tests.st.wse.host_build_graph.dsv41.operators.c1_reindex_fa.program import build_program
 
 from . import application
+from .golden import compute_scores
 
 pytestmark = [
     pytest.mark.platforms(["wsesim"]),
@@ -44,8 +49,49 @@ def read(worker, address, shape, dtype):
         worker.release_buffer(host)
 
 
+def check_cann_bf16_fma_midpoints():
+    # CANNBot QLI midpoint witnesses, including an addend lost in FP64.
+    lhs = [7971459301376.0, 7971459301376.0, 1 + 3 / 128]
+    rhs = [-0.6875, -0.6875, 1.5]
+    acc = [1120.0, -1120.0, 2.0**-100]
+    expected = [-5463198400512.0, -5497558138880.0, 1.5390625]
+    np.testing.assert_array_equal(bf16_fma(lhs, rhs, acc), expected)
+
+
+def check_c1_reindex_cutoff_matches_qsli_bf16_fma():
+    fixture = rounding_recheck_sample()
+    logical = dict(
+        fixture,
+        query=fixture["query_codes"],
+        weight=fixture["scan_weights"],
+        combined=fixture["combined_k"],
+        blocks=fixture["candidate_blocks"],
+    )
+    scores, positions = compute_scores(logical)[0]
+    np.testing.assert_array_equal(scores[511:513], [1.0078125, 1.015625])
+    np.testing.assert_array_equal(ordered_ids(scores, positions, 512, threshold_last=True), np.r_[0:511, 512])
+    # Separate FP32 mul/add + BF16 rounding and pure FP32 sum both drop -2^-25 and pick 511.
+    q = fixture["query_codes"].reshape(8, 32, 68)[0]
+    dq = dequant(q[:, :64], q[:, 64:])
+    rec = fixture["combined_k"]
+    codes = rec[:, :512].reshape(-1, 64)[511:513]
+    scales = rec[:, 512:].reshape(-1, 4)[511:513]
+    qk = dequant(codes, scales) @ dq.T
+    w = bf16(fixture["scan_weights"][0])
+    sep = np.zeros(2, dtype=np.float32)
+    for h in range(32):
+        sc = bf16(qk[:, h])
+        sep = np.where(sc > 0.0, bf16(np.float32(sep + np.float32(sc * w[h]))), sep)
+    fp32 = (np.maximum(qk, np.float32(0.0)) @ w).astype(np.float32)
+    assert sep[0] == sep[1]
+    assert fp32[0] == fp32[1]
+
+
 @pytest.mark.parametrize("case", application.cases)
 def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profile):
+    if case == "score_rounding_top512":
+        check_cann_bf16_fma_midpoints()
+        check_c1_reindex_cutoff_matches_qsli_bf16_fma()
     assert st_platform == "wsesim"
     assert native_profile["hardware"]["core_count"] == 30
     assert native_profile["hardware"]["pe_per_core"] == 4
@@ -77,48 +123,37 @@ def test_c1_reindex_fa(case, tmp_path, st_platform, st_device_ids, native_profil
                     deployment.launch(orch, handles, config)
 
                 worker.submit(launch).wait(timeout=1800)
-                if hasattr(deployment, "verify"):
-                    evidence.append(deployment.verify(worker))
+                evidence.append(deployment.verify(worker))
                 attention = {}
                 for i, group in enumerate(FA_GROUPS):
                     token, half = divmod(i, 2)
                     bits = read(worker, deployment.output_addresses[token, half], (32, 512), "<u2")
                     attention[group[0]] = (bits.astype("<u4") << 16).view("<f4")
                 views["attention"] = attention
-                if hasattr(deployment, "selected"):
-                    views["selected_positions"] = {
-                        owner: read(worker, endpoint.address, (1, 513), "<i4")
-                        for owner, endpoint in deployment.selected.items()
-                    }
-                    if inputs.get("observe_scores"):
-                        views["scan_scores"] = {
-                            owner: read(worker, endpoint.address, (endpoint.nbytes // 4,), "<f4")
-                            for owner, endpoint in deployment.scan_scores.items()
-                        }
-                actual = np.stack([attention[group[0]] for group in FA_GROUPS])
+                views["selected_positions"] = {
+                    owner: read(worker, endpoint.address, (1, 513), "<i4")
+                    for owner, endpoint in deployment.selected.items()
+                }
                 if previous is not None:
-                    np.testing.assert_array_equal(actual, previous)
-                previous = actual.copy()
+                    for name, fields in views.items():
+                        for owner, value in fields.items():
+                            np.testing.assert_array_equal(value, previous[name][owner])
+                previous = views.copy()
             (tmp_path / "evidence.json").write_text(
                 json.dumps(dict(case=case, generations=2, evidence=evidence), indent=2) + "\n"
             )
-            return dict(attention=actual, selected_positions=views.get("selected_positions"))
+            return views
 
-        def compare(actual, expected=None, *, atol=0, rtol=0, max_nrms=None, final_check=None):
-            if final_check is not None:
-                errors, _ = application.final_checks[final_check](case, views)
-                assert not errors, "\n".join(errors)
-                return
-            actual, expected = np.asarray(actual), np.asarray(expected)
-            assert actual.shape == expected.shape
-            assert np.isfinite(actual).all()
-            np.testing.assert_allclose(actual, expected, atol=atol, rtol=rtol)
-            if max_nrms is not None:
-                for a, b in zip(actual, expected, strict=True):
-                    delta = np.linalg.norm(a.astype("f8") - b)
-                    norm = np.linalg.norm(b.astype("f8"))
-                    assert delta <= max_nrms * norm
+        checks = []
+
+        groups = {}
+
+        def compare(actual, *, final_check):
+            name = next(name for name, fields in views.items() if fields is actual)
+            groups.setdefault(final_check, []).append(name)
 
         application.example(case, run, compare)
+        checks.extend(check_groups(case, application.final_checks, groups, views))
+        (tmp_path / "checks.json").write_text(json.dumps(checks, indent=2) + "\n")
     finally:
         worker.close()

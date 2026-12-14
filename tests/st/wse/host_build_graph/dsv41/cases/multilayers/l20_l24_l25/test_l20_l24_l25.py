@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests.st.wse.host_build_graph.dsv41.cases.common.layer_outputs import measure_owner
 from tests.st.wse.host_build_graph.dsv41.cases.multilayers.l20_l24_l25.runner import run_with_worker
 from tests.st.wse.host_build_graph.dsv41.layers.l20_c1_full import program as l20
 from tests.st.wse.host_build_graph.dsv41.layers.l24_c1_reindex import program as l24
@@ -52,3 +53,10 @@ def test_l20_l24_l25(wse_layer_worker, st_device_ids):
             build_dir=consumer.build_dir,
             device_ids=st_device_ids,
         )
+
+    zeros = np.zeros((1, 1), dtype=np.float32)
+    for atol, rtol in ((0.002, 0.016), (1e-5, 1e-4)):
+        assert measure_owner(zeros, zeros, atol=atol, rtol=rtol, max_nrms=0.008)["passed"]
+        for difference in (1e-16, np.inf, np.nan):
+            changed = np.full_like(zeros, difference)
+            assert not measure_owner(changed, zeros, atol=atol, rtol=rtol, max_nrms=0.008)["passed"]

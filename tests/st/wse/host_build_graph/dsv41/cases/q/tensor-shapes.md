@@ -40,3 +40,14 @@ cover the padded inputs, guards, records, diagnostic segment tables and
 progress. Composed Indexer entries use Q 130 and Gather 120, with two Q
 stages and no auxiliary transfers or progress launch. LI uses Q 0 and
 Gather 1.
+
+## Precision checks
+
+`common.frontend_plan.make_q_inputs` and `q_core_count` supply the
+standalone plans and owner counts. The example checks every physical
+buffer against the seeded reference. The records and progress outputs
+share one additional independent CPU calculation. Route cases check
+the four-byte progress word on every owner. Projection cases check the
+first receiver of each token against independently packed FP4 records.
+The byte budget is 0.01 per token. Dequantized values use absolute
+tolerance 0.01, relative tolerance 1/128 and an error fraction of 0.005.

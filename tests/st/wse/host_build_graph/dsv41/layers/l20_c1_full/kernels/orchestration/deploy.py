@@ -155,7 +155,7 @@ def index_and_retrieve(binding, inputs, sparse, k_source, main_cache, index_cach
     binding.next_global_offset = selected.next_global_offset
     fields, workspaces = _attention_inputs(binding, front, selected, main_cache, sparse)
     attended = sparse_attention(
-        binding.worker, fields, workspaces=workspaces, device_ids=binding.device_ids, online=False
+        binding.worker, fields, workspaces=workspaces, device_ids=binding.device_ids, online=True
     )
     handle = binding.worker.register(binding.built["indexed_attention"])
     config = binding.config_for("indexed_attention")

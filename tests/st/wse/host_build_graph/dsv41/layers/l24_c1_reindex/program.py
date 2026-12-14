@@ -22,7 +22,13 @@ __all__ = ["build", "deploy", "resident_outputs"]
 def build(platform="wsesim", *, build_dir, pto_isa_root=None, publish_layer_output=False):
     root = Path(build_dir)
     programs = base_build(
-        platform, build_dir=root / "output_ffn", pto_isa_root=pto_isa_root, publish_layer_output=publish_layer_output
+        platform,
+        build_dir=root / "output_ffn",
+        pto_isa_root=pto_isa_root,
+        publish_layer_output=publish_layer_output,
+        recipes_bf16=True,
+        wq_b_compensated=True,
+        compensated_projection=True,
     )
     programs["index_project"] = add_qw(
         platform, build_dir=root / "index_project", pto_isa_root=pto_isa_root, with_k=False

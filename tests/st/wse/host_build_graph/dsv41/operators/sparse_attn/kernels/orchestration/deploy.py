@@ -237,4 +237,4 @@ def prepare_standalone(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offse
                 )
                 if has_cache:
                     bindings[key]["cache"] = (gm + window.nbytes).tensor(shapes=cache.shape, dtype=DataType.UINT8)
-    return bind_chained(worker, bindings, workspaces=workspaces, device_ids=device_ids, online=False)
+    return bind_chained(worker, bindings, workspaces=workspaces, device_ids=device_ids, online=True)

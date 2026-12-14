@@ -396,7 +396,7 @@ def fetch_selected(worker, inputs, *, device_ids=DEVICE_IDS, workspace_offset=0,
             local_barriers=True,
         )
         global_offset = plan.next_global_offset
-    attention = bind_chained(worker, bindings, workspaces=workspaces, device_ids=device_ids, online=False)
+    attention = bind_chained(worker, bindings, workspaces=workspaces, device_ids=device_ids, online=True)
     return Deployment(tuple(fetch_args), attention, plan, device_ids, endpoints, global_offset)
 
 

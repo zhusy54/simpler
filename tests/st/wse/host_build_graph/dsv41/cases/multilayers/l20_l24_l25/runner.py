@@ -18,7 +18,7 @@ from simpler.task_interface import CallConfig
 
 from ....common.deployment import LI_GROUPS
 from ....multilayers.l20_l24_l25 import program
-from ...common.layer_outputs import collect, tail_fields, verify_indexer
+from ...common.layer_outputs import collect, measure_owner, tail_fields, verify_indexer
 from ...common.task_barrier import check_layer
 from ...layers.l20_c1_full.runner import fields as l20_fields
 from . import golden
@@ -78,15 +78,10 @@ def check(case, actual, expected):
         else:
             results[name] = dict(passed=bool(np.array_equal(value, reference)), exact=True, elements=int(value.size))
             continue
-        owners = []
-        for observed, wanted in zip(value, reference, strict=True):
-            error = golden.nrms(observed, wanted)
-            owners.append(
-                dict(
-                    passed=bool(np.allclose(observed, wanted, atol=atol, rtol=rtol) and error <= 0.008),
-                    nrms=float(error),
-                )
-            )
+        owners = [
+            measure_owner(observed, wanted, atol=atol, rtol=rtol, max_nrms=0.008)
+            for observed, wanted in zip(value, reference, strict=True)
+        ]
         results[name] = dict(
             passed=all(row["passed"] for row in owners), owners=owners, atol=atol, rtol=rtol, max_nrms=0.008
         )

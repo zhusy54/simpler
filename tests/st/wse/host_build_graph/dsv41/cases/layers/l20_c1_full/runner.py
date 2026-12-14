@@ -18,10 +18,10 @@ from simpler.task_interface import CallConfig
 from ....common.deployment import LI_GROUPS
 from ....common.tensor_transfer import Endpoint
 from ....layers.l20_c1_full import program
-from ...common.layer_outputs import check, collect, tail_fields, verify_indexer
+from ...common.layer_outputs import check_c1, collect, tail_fields, verify_indexer
 from ...common.native_predecessor import export_layer, target_fingerprint
 from ...common.task_barrier import check_layer
-from . import golden
+from . import application, golden
 
 
 def fields(binding, expected):
@@ -90,7 +90,7 @@ def run_with_worker(
     check_layer(binding, 20)
     specs = fields(binding, expected)
     actual = collect(worker, binding, expected, specs=specs)
-    checks = check(actual, expected)
+    checks = check_c1(application, case, actual, expected, {name: spec["owners"] for name, spec in specs.items()})
     routes = dict(
         indexer=verify_indexer(binding),
         front=binding.stages["front"].verify_routes(worker),

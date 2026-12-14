@@ -1,6 +1,6 @@
 # l20_c1_full
 
-The kernel-lib contract is `0daa09741e6e3dc8af6109c872d9f2e82e34479e`. The L25 fixture runs the full native predecessor and its original golden checks.
+The kernel-lib contract is `3ce84d595843113fc72aaddb877700b474ba7b99`. The L25 fixture runs the full native predecessor and its original golden checks.
 
 ## Current 120-core deployment
 
@@ -56,10 +56,22 @@ The following is the device end-state view for `l20_c1_full`. Shapes include the
 
 The source layer publishes I32[2049] candidate headers, I32[513] selection headers, split/combined K, the compressed pool, and page tables. Valid counts and IDs share the header. [Address lookup](../../common/tensor-shapes.md#coordinates-encoding-and-runtime-addresses)
 
-`selected_positions` publishes valid position IDs in compressed TopK order, without guaranteeing ascending index order.
-The current short-history fixture has 8 queries with 9–16 visible positions each, all below 512; the checker independently
-verifies the complete visible set, count, uniqueness, and trailing -1 padding. `candidate_blocks` is still published in ascending block ID
-order. Shared attention directly consumes the device selection order, and terminal numerical tolerances remain unchanged.
+## Precision and handoff
+
+The standalone CPU reference calls `evaluate_recipes` with its default mHC
+coefficients. The device uses compensated WQ-B and FFN projections, BF16
+Gate and Up outputs before SwiGLU, ordinary Gate dispatch and online softmax.
+The eight queries have 9–16 visible positions each. Both `selected_positions`
+and `candidate_blocks` must match exactly, including order, count and padding.
+The compressed pool, both page tables and `split_s` also require an exact
+comparison in addition to the complete `layer_precision` check.
+
+Each K layout has an independent budget of `round(0.01 * bytes)` for
+newly written FP4 payloads on the first owner. For this batch that is
+5 of 512 bytes. Scale bytes, history and unwritten slots must match exactly.
+All seven other copies must match the first owner byte for byte. Both
+layouts also check dequantized K values. The [shared reference](../../common/golden/layer_math.py)
+defines the separate weight, expert output and dequantization limits.
 
 The caller can set `attention.pool_offset` in bytes relative to the shared
 GM home window. By default, the pool follows the initial transport

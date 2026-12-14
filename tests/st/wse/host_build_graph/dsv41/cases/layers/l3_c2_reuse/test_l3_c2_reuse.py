@@ -43,6 +43,7 @@ def test_whole_layer(case, tmp_path, st_device_ids, monkeypatch):
         "empty-evidence",
         "missing-field",
         "missing-index-basis",
+        "wrong-index-basis",
         "wrong-case",
         "wrong-layer",
         "wrong-root",
@@ -60,6 +61,8 @@ def test_whole_layer(case, tmp_path, st_device_ids, monkeypatch):
             invalid["outputs"], invalid["comparisons"] = {}, {}
         elif fault == "missing-index-basis":
             del invalid["index_cache_basis"]
+        elif fault == "wrong-index-basis":
+            invalid["index_cache_basis"] = "different"
         elif fault == "missing-field":
             for field in ("slot1_result", "slot0_weight_0"):
                 del invalid["outputs"][field], invalid["comparisons"][field]

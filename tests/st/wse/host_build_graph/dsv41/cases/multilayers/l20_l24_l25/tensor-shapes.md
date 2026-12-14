@@ -48,6 +48,15 @@ L24 and L25 `hc_qa` directly read the two addresses written by the preceding lay
 
 ## Numerical acceptance
 
+All three resident layers use ordinary Gate dispatch, BF16 FFN projection
+outputs, compensated FFN and WQ-B projections, and online softmax. L25
+selects WQ-B entry 137. The CPU reference runs `evaluate_recipes` with
+`wse_mhc=True` for L20 and L24, then L25's own `evaluate`. L24 consumes
+the logical L20 combined K and pages. Each reference layer combines its
+own expert rows before passing the result to the next reference layer.
+This case requires exact L20 split and combined K bytes, including all
+replicas. The single-layer FP4 byte budget applies only to standalone L20.
+
 Primary acceptance uses CPU to compute caches, selected positions, `x`, and `pre_mix` layer by layer from the logical L20 inputs. This recurrence is the reference for L24 and L25 windows, expert outputs, routing weights, and `pre_mix`. Page tables, selected positions, routing IDs, and historical window records are compared exactly item by item; each layer also checks that all 80 `pre_mix` replicas match elementwise.
 
 The full-layer `x` NRMS limits for L20, L24, and L25 are 0.8%, 1%, and 3%, respectively. Accounting for accumulated inter-layer BF16 and FP8 error, newly written L24 and L25 window records are checked row by row using decoded values, with NRMS limits of 1% and 5.5%; the per-row limits for expert outputs are 2.5% and 6.5%.

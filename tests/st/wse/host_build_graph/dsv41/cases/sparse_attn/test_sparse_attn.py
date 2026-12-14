@@ -15,31 +15,17 @@ import pytest
 from simpler import Worker
 from simpler.task_interface import CallConfig
 
+from tests.st.wse.host_build_graph.dsv41.common.deployment import FA_GROUPS
 from tests.st.wse.host_build_graph.dsv41.operators.sparse_attn.kernels.orchestration.deploy import prepare_standalone
 from tests.st.wse.host_build_graph.dsv41.operators.sparse_attn.program import build_program
 
-from .application import cases, example
+from .application import cases, example, final_checks
 
 pytestmark = [
     pytest.mark.platforms(["wsesim"]),
     pytest.mark.runtime("host_build_graph"),
     pytest.mark.device_count(4, aligned=True),
 ]
-
-
-def compare(actual, expected, *, exact=False, atol=0, rtol=0, max_nrms=None):
-    actual, expected = np.asarray(actual), np.asarray(expected)
-    assert actual.shape == expected.shape
-    assert np.isfinite(actual).all()
-    if exact:
-        np.testing.assert_array_equal(actual, expected)
-        return
-    np.testing.assert_allclose(actual, expected, atol=atol, rtol=rtol)
-    if max_nrms is not None:
-        for owner_actual, owner_expected in zip(actual, expected, strict=True):
-            distance = np.linalg.norm(owner_actual.astype("float64") - owner_expected)
-            norm = np.linalg.norm(owner_expected.astype("float64"))
-            assert distance <= max_nrms * norm
 
 
 @pytest.fixture
@@ -90,6 +76,14 @@ def test_sparse_attn(case, tmp_path, st_platform, st_device_ids, sparse_attn_pro
                 json.dumps(dict(case=case, shape=list(actual.shape), active_cores_per_device=20))
             )
             return {"attention": actual}
+
+        def compare(actual, *, final_check):
+            views = {"attention": {group[0]: value for group, value in zip(FA_GROUPS, actual, strict=True)}}
+            errors, count = final_checks[final_check](case, views)
+            (tmp_path / "checks.json").write_text(
+                json.dumps(dict(output="attention", check=final_check, elements=count, errors=errors), indent=2) + "\n"
+            )
+            assert not errors, "\n".join(errors)
 
         example(case, run, compare)
     finally:

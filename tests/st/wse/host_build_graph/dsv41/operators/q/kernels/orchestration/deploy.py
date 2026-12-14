@@ -17,13 +17,20 @@ from simpler.task_interface import DataType, TaskArgs, TaskHandle, TensorArgType
 from simpler.worker import RunHandle
 
 from tests.st.wse.host_build_graph.dsv41.common.exchange import native as exchange
-from tests.st.wse.host_build_graph.dsv41.common.frontend_plan import FrontendPlan, default_plan
+from tests.st.wse.host_build_graph.dsv41.common.frontend_plan import (
+    make_q_inputs as make_inputs,
+)
+from tests.st.wse.host_build_graph.dsv41.common.frontend_plan import (
+    q_core_count as core_count,
+)
 from tests.st.wse.host_build_graph.dsv41.common.host_binding import invocation_args
 from tests.st.wse.host_build_graph.dsv41.common.peer_binding import Region
 from tests.st.wse.host_build_graph.dsv41.common.tensor_transfer import Endpoint
 
 from .qa_norm_input import transfers as input_transfers
 from .qa_norm_input import validate_source
+
+__all__ = ["make_inputs", "core_count", "prepare", "GUARD", "OFFSETS", "pack_initial_states"]
 
 FIELDS = (
     "header",
@@ -50,51 +57,6 @@ FIELDS = (
 OFFSETS = FIELDS
 GUARD = 0xA5
 ARGS_BYTES = 184
-
-
-def make_inputs(case, spec=None):
-    if case not in ("routes_small", "routes_default", "q_small"):
-        raise ValueError("unknown frontend case " + case)
-    spec = {} if spec is None else spec
-    if set(spec) - {"plan", "seed", "quant_mode"}:
-        raise ValueError("unknown frontend input field")
-    if "plan" in spec:
-        plan = FrontendPlan.from_dict(spec["plan"])
-    elif case == "routes_default":
-        plan = default_plan()
-    else:
-        plan = default_plan(
-            query_count=2,
-            qr_width=128,
-            heads=1,
-            qr_cores=(3, 1, 6),
-            qb_cores=(5, 2),
-            k_token_owners=(6, 1),
-            wk_cores=(6, 2, 4, 0),
-            li_receivers=((0, 7), (4, 3)),
-            weights_owner=5,
-        )
-    quant_mode = spec.get("quant_mode", 0)
-    if quant_mode not in (0, 1):
-        raise ValueError("quant_mode must be 0 or 1")
-    seed = spec.get("seed", 20261125)
-    if type(seed) is not int or seed < 0:
-        raise ValueError("invalid seed")
-    return dict(
-        plan=plan,
-        mode=int(case.startswith("q_")),
-        quant_mode=quant_mode,
-        seed=seed,
-        input_spec=dict(plan=plan.to_dict(), seed=seed, quant_mode=quant_mode),
-    )
-
-
-def core_count(inputs):
-    p = inputs["plan"]
-    # This executor covers Q arithmetic and four exchanges; weights projection
-    # and SUM use the separate eighty-core executable. Count only resident roles.
-    roles = [t.core for ts in (p.qr_tasks, p.qb_tasks, p.wk_tasks) for t in ts] + [p.weights_owner]
-    return 1 + max(roles + list(p.k_token_owners) + [c for row in p.li_receivers for c in row])
 
 
 def landing_spans(plan, phase, offset, count):
