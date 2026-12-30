@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from simpler.task_interface import ArgDirection as D
 from simpler.task_interface import CallConfig, ChipCallable, DataType, TaskArgs, TensorArgType
+from simpler.worker import RunHandle
 from simpler.wse import SramBinding
 
 from simpler_setup.kernel_compiler import KernelCompiler
@@ -123,9 +124,10 @@ class Binding:
     batch: object
     args: object
     stages: dict
-    layout: dict
+    layout: dict | list[tuple[int, str, int, bool, int, int]]
     built: tuple
-    completion: object = None
+    layers: dict[int, "Binding"] = field(default_factory=dict, init=False)
+    completion: RunHandle | None = None
     outputs: dict = field(default_factory=dict)
     handle: object = None
     program: object = None

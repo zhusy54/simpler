@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from math import prod
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 from simpler.task_interface import DataType as T
@@ -457,14 +458,19 @@ class Activation:
                     raise ValueError("wrong Combine receiver")
 
 
-def _resident(binding):
+class ResidentActivation(TypedDict):
+    endpoints: tuple[Endpoint, ...]
+    completion: full.Binding
+
+
+def _resident(binding: full.Binding) -> dict[str, ResidentActivation]:
     combine = binding.stages["combine"]
     if combine.batch is not binding.batch or any(
         binding.outputs[name] is not combine.outputs[name] for name in ("x", "pre_mix")
     ):
         raise ValueError("HC requires the original Combine output in this batch")
     combine.validate()
-    return {name: dict(endpoints=combine.outputs[name], completion=binding) for name in ("x", "pre_mix")}
+    return {name: ResidentActivation(endpoints=combine.outputs[name], completion=binding) for name in ("x", "pre_mix")}
 
 
 class Publication:
@@ -520,7 +526,6 @@ class Publication:
 def bind_history(binding, upload):
     """Attach resident consumers to the same allocations used by the C++ entry."""
     model = binding.model
-    binding.layers = {}
     rows = model.rows
     previous = None
     history = (20,) if model.start == 8 else (20, 24, 25)

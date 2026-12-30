@@ -41,6 +41,7 @@ def test_chain_headers_include_remapped_window(worker):
         assert model.args.tensor_count() == 2
         packet = model.args.tensor(1)
         ep = tensor_endpoint(packet, worker.device_memory(), child=0, core=143, device_id=0)
+        assert ep is not None
         assert ep.nbytes == 2 * 256 + 132
         assert model.rows[25, "QANorm.packet", 143].address.base == ep.address.base + 512
         with pytest.raises(ValueError):

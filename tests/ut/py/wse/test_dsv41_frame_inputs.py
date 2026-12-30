@@ -12,6 +12,7 @@
 
 from contextlib import ExitStack
 from types import SimpleNamespace
+from typing import TypedDict
 from unittest.mock import Mock
 
 import numpy as np
@@ -146,9 +147,15 @@ def test_rotation_stays_immutable_after_producer_retirement(worker):
             rotation.source(writer, coefficient)
 
 
-def _gate_inputs():
+class GateInputs(TypedDict):
+    options: dict[str, list[list[tuple[int, int]]]]
+    ep_mx: tuple[np.ndarray, np.ndarray]
+    gate: tuple[np.ndarray, np.ndarray]
+
+
+def _gate_inputs() -> GateInputs:
     routes = [[(1, 0), (0, 3)], [(1, 1), (1, 2)], [(0, 2)], [(0, t) for t in range(8)]]
-    return dict(
+    return GateInputs(
         options={"slot_rows": routes},
         ep_mx=(np.zeros((2, 8, 5120), np.uint8), np.zeros((2, 8, 160), np.uint8)),
         gate=(np.zeros((384, 5120), np.uint16), np.zeros(384, np.float32)),
@@ -238,15 +245,12 @@ def test_hc_temporary_fields_do_not_publish_results(worker):
 
 @pytest.mark.parametrize("keep", [False, True])
 def test_ffn_down_exposes_local_and_packed_shards_only_when_retained(worker, keep):
-    inputs = _gate_inputs()
-    inputs["publish_layer_output"] = keep
-
     # Rank 0 owns three 64-column down projections. Rank 90 owns one 128-column shared projection.
     # Each has a 2304-byte code and 72-byte scale row per projection regardless of publication.
     def weights(seed, slot, panel, part, rows, cols):
         return np.zeros((rows, cols), np.uint8), np.zeros((rows, cols // 32), np.uint8)
 
-    inputs["expert_weights"] = weights
+    inputs = dict(_gate_inputs(), publish_layer_output=keep, expert_weights=weights)
     owners = ffn.expert_owners()
     _, gate_sizes = gate.score_plan(inputs, owners)
     _, sizes = ffn.expert_plan(inputs)

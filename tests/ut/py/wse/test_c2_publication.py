@@ -199,6 +199,7 @@ def test_no_lazy_publication_after_a_write_before_first_observation():
     producer = _producer(worker)
     run = producer.launch(worker.entry)
     producer.wait(run)
+    assert producer._output_run is not None
     image = producer._output_run[1]["state"]
     with pytest.raises(ValueError, match="overlaps"):
         k.require_disjoint((*image.regions, k.region("changed state", producer.fields[7, "state"].address, 1)))
@@ -254,6 +255,7 @@ def test_in_flight_writer_and_consumer_protect_only_live_prefixes(fail):
     run = producer.launch(worker.entry)
     base = producer.fields[0, "latent"].address.base
     live = [k.Region("first", (base,), 1)]
+    assert producer._output_run is not None
     with pytest.raises(ValueError, match="generation"):
         producer._output_run[1]["latent"].check(worker, 0, live)
     run.wait()
@@ -318,6 +320,7 @@ def test_interrupted_producer_wait_preserves_pending_ranges():
     with pytest.raises(TimeoutError):
         producer.resident_outputs(run)
     assert not run.finalized
+    assert producer._output_run is not None
     with pytest.raises(ValueError, match="generation"):
         producer._output_run[1]["latent"].check(worker, 0, producer.writes)
     source = producer.resident_outputs(run)["latent_k64"]
