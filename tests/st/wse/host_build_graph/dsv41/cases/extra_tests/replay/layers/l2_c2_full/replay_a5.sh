@@ -42,7 +42,7 @@ replay() {
     esac
     local -a command=(-m "tests.st.wse.host_build_graph.dsv41.cases.$module.golden")
     if [[ $component == c2_retrieval ]]; then
-        command=(-c 'from tests.st.wse.host_build_graph.dsv41.cases.operators.retrieval.golden import replay_c2; raise SystemExit(replay_c2())')
+        command+=(c2)
     fi
     shift
     local -a options=("${flags[@]}")

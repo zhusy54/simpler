@@ -44,6 +44,5 @@ All 512 BF16 values retain their original bit patterns and row order.
 
 The standalone tests check both fixed and native grouped inputs.
 Completed-chain tests also reconstruct the ordered reduction from
-the actual partials. The single-graph test stops before registration
-at the signature assertion. The required counts are 25, 15 and 14.
-The field-based kernels have 25, 16 and 17 arguments.
+the actual partials. Before registration the single-graph test checks
+the argument directions for K26, K101 and K234 (25, 16 and 17 slots).

@@ -38,5 +38,5 @@ different Cores. Only colocated stages share a model column or a scratch
 column. Remapped deployments keep independent pack, projection and HC
 orders. Draft supplies native BF16 and FP32 results, with offsets in
 elements and tensor dependencies through the final MoE readers.
-The resident chain retains its 14-argument HC assertion and stops
-before registration with the actual 17 arguments.
+The resident chain checks K234's eight Tensor and nine Scalar slots
+before registration.

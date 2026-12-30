@@ -29,13 +29,13 @@ pytestmark = [
 ]
 
 
-def _check_branches(trace):
+def _check_branches(trace, *, compensated):
     graphs = list(trace.rglob("deps.json"))
     assert len(graphs) == 1
     for path in graphs:
         graph = json.loads(path.read_text())
         kernels = {str(t["task_id"]): t["kernel_ids"][0] for t in graph["tasks"]}
-        query = 137 if 137 in kernels.values() else 17
+        query = 137 if compensated else 17
         assert len(kernels) == 10 and set(kernels.values()) == {201, 229, 1, 14, 226, query, 216, 18, 20, 221}
         parents = {kernel: set() for kernel in kernels.values()}
         for edge in graph["edges"]:
@@ -75,7 +75,7 @@ def test_mla_prolog(case, tmp_path, st_platform, st_device_ids, monkeypatch):
                 wrong = (endpoints[1], endpoints[0], *endpoints[2:])
                 with patch.dict(binding["roots"], {field: wrong}), pytest.raises(ValueError, match="receiver at slot"):
                     program.validate_receivers(binding)
-        entry = worker.register(program.build(binding, build_dir=tmp_path / "build"))
+        entry = program.register(worker, program.build(binding, build_dir=tmp_path / "build"))
         config = CallConfig()
         config.enable_dep_gen = True
         config.output_prefix = str(tmp_path / "capture")
@@ -88,12 +88,13 @@ def test_mla_prolog(case, tmp_path, st_platform, st_device_ids, monkeypatch):
         calendar = json.loads((tmp_path / "capture/calendar.json").read_text())
         assert {job["task"] for core in calendar["cores"] for job in core} == set(range(10))
         assert sum(bool(core) for core in calendar["cores"]) == 120
-        _check_branches(tmp_path / "capture")
+        _check_branches(tmp_path / "capture", compensated=inputs["compensated_wq_b"])
         binding["batch"].close()
+        entry.unregister()
 
 
-def _observe(worker, entry, binding, config=None, *, compiled_for=None):
-    run = program.launch(worker, entry, binding, config, compiled_for=compiled_for)
+def _observe(worker, entry, binding, config=None):
+    run = program.launch(worker, entry, binding, config)
     binding["batch"].wait(run, timeout=300)
     endpoints = program.output_bindings(binding)
     return {

@@ -37,28 +37,33 @@ def test_changed_input_rebind(tmp_path, st_platform, st_device_ids, monkeypatch)
         spec=WorkerSpec(2, device_id=st_device_ids[0]), platform=st_platform, runtime="host_build_graph"
     )
 
-    def run(worker, sample, handle=None, compiled_for=None):
+    qa = [list(range(20)) for _ in range(4)]
+    qa[0][0], qa[0][12] = qa[0][12], qa[0][0]
+
+    def run(worker, sample, entry=None, *, qa_cores=None):
         with patch.object(worker, "copy_to", wraps=worker.copy_to) as copies:
-            binding = program.deploy(worker, sample)
+            binding = program.deploy(worker, sample, qa_cores=qa_cores)
         try:
-            if handle is None:
-                handle = program.register(worker, program.build(binding, build_dir=tmp_path / "build"))
+            if entry is None:
+                entry = program.register(worker, program.build(binding, build_dir=tmp_path / "build"))
             with patch.object(worker, "copy_to", side_effect=AssertionError("MLA uploaded inputs during launch")):
-                result = _observe(worker, handle, binding, CallConfig(), compiled_for=compiled_for)
-            return result, copies.call_count, handle, binding
+                result = _observe(worker, entry, binding, CallConfig())
+                if qa_cores is not None:
+                    _same_outputs(result, _observe(worker, entry, binding, CallConfig()))
+            return result, copies.call_count, entry
         finally:
             binding["batch"].close()
 
     with Worker(**worker_options) as worker:
         worker.init()
-        first, first_uploads, handle, compiled_for = run(worker, original)
-        rebound, rebound_uploads, _, _ = run(worker, changed, handle, compiled_for)
-        worker.unregister(handle)
+        first, first_uploads, entry = run(worker, original)
+        rebound, rebound_uploads, _ = run(worker, changed, entry, qa_cores=qa)
+        entry.unregister()
     with Worker(**worker_options) as worker:
         worker.init()
-        fresh, fresh_uploads, fresh_handle, fresh_binding = run(worker, changed)
-        worker.unregister(fresh_handle)
-    assert fresh_binding["signature"] == compiled_for["signature"]
+        fresh, fresh_uploads, fresh_entry = run(worker, changed, qa_cores=qa)
+        fresh_entry.unregister()
+    assert fresh_entry.signature == entry.signature
     assert first_uploads == rebound_uploads == fresh_uploads > 0
     for name in ("norm", "qa", "query", "kv_sum", "window"):
         assert any(not np.array_equal(value, first[name][rank]) for rank, value in rebound[name].items()), name
@@ -66,3 +71,48 @@ def test_changed_input_rebind(tmp_path, st_platform, st_device_ids, monkeypatch)
     for actual, sample in ((first, original), (rebound, changed), (fresh, changed)):
         checks = golden.check(actual, golden.reference(sample))
         assert checks and all(value["passed"] for value in checks.values()), checks
+
+
+def test_mismatched_query_variant(tmp_path, st_platform, st_device_ids, monkeypatch):
+    monkeypatch.setenv("DSV41_FIXTURES", str(tmp_path / "fixtures"))
+    options = dict(spec=WorkerSpec(2, device_id=st_device_ids[0]), platform=st_platform, runtime="host_build_graph")
+    inputs = golden.make_inputs("component_chain")
+    with Worker(**options) as worker, Worker(**options) as other:
+        worker.init()
+        other.init()
+        binding = program.deploy(worker, inputs)
+        ordinary = program.build(binding, build_dir=tmp_path / "ordinary")
+        compensated = program.build(dict(binding, compensated=True), build_dir=tmp_path / "compensated")
+        retired = program.register(worker, ordinary)
+        retired.unregister()
+        entries = (program.register(worker, ordinary), program.register(worker, compensated))
+        foreign = program.register(other, ordinary)
+        raw = worker.register(ordinary)
+        with patch.object(binding["batch"], "launch", side_effect=AssertionError("submitted foreign MLA")):
+            for invalid in (raw, retired, foreign):
+                with pytest.raises(ValueError, match="MLA"):
+                    program.launch(worker, invalid, binding, CallConfig())
+        worker.unregister(raw)
+        foreign.unregister()
+        for mode, entry in enumerate(entries):
+            if mode:
+                inputs = golden.make_inputs("compensated_component_chain")
+                binding = program.deploy(worker, inputs)
+            opposite = dict(binding, compensated=not inputs["compensated_wq_b"])
+            wrong_signature = dict(binding, signature=binding["signature"][:-1])
+            wrong_entry = entries[1 - mode]
+            with patch.object(binding["batch"], "launch", side_effect=AssertionError("submitted mismatched MLA")):
+                for invalid, request in (
+                    (wrong_entry, binding),
+                    (wrong_entry, opposite),
+                    (entry, opposite),
+                    (entry, wrong_signature),
+                ):
+                    with pytest.raises(ValueError, match="MLA callable variant mismatch"):
+                        program.launch(worker, invalid, request, CallConfig())
+            actual = _observe(worker, entry, binding, CallConfig())
+            checks = golden.check(actual, golden.reference(inputs))
+            assert checks and all(value["passed"] for value in checks.values()), checks
+            binding["batch"].close()
+        for entry in entries:
+            entry.unregister()

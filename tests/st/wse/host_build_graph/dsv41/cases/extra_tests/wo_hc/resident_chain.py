@@ -119,7 +119,11 @@ def run_resident_chain(  # noqa: PLR0912 -- covers completed and pending produce
             *hc_program.build_fields(platform, build_dir=work / "hc").children,
         ]
         # Check the resident fixture contract before worker initialization or any submission.
-        assert {i: core.sig_count for i, core in children} == {26: 25, 101: 15, 234: 14}
+        assert {i: [core.sig(j) for j in range(core.sig_count)] for i, core in children} == {
+            26: [D.INOUT] * 2 + [D.IN] * 9 + [D.SCALAR] * 14,
+            101: [D.INOUT] + [D.IN] * 2 + [D.INOUT] * 5 + [D.SCALAR] * 8,
+            234: [D.IN, D.INOUT] + [D.IN] * 3 + [D.INOUT] * 3 + [D.SCALAR] * 9,
+        }
         worker.init()
         weights = wo_samples.make_inputs("native_grouped_projection")
         hc_fixture = hc_samples.make_inputs("fixed_batch")
@@ -270,15 +274,17 @@ def _chain(worker, platform, work, children, batch, config, first, second, third
     # Keep producer outputs in their owning stage. The graph links consumer views directly.
     args = TaskArgs()
     signature = []
-    for stage, slots in (
+    stages = (
         (input_program.arguments(first, group_id=6), range(192)),
         (second["root_args"][0], (*range(160), *range(162, 352, 3))),
         (third["root_args"][0], (i for i in range(640) if not (160 <= i < 400 and (i - 160) % 3 == 1))),
-    ):
+    )
+    for stage, slots in stages:
         for i in slots:
             tag = stage.tag(i)
             args.add_tensor(stage.tensor(i), tag)
             signature.append({T.INPUT: D.IN, T.INOUT: D.INOUT, T.OUTPUT_EXISTING: D.OUT}[tag])
+    for stage, _ in stages:
         for i in range(stage.scalar_count()):
             args.add_scalar(stage.scalar(i))
     signature.extend([D.SCALAR] * args.scalar_count())

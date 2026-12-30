@@ -10,10 +10,12 @@
 """Build the independent native operators used by the original MLA composition."""
 
 from collections.abc import Mapping
+from dataclasses import InitVar, dataclass, field
 from math import prod
 from pathlib import Path
 
 import numpy as np
+from simpler.callable_identity import CallableHandle
 from simpler.task_interface import ArgDirection as D
 from simpler.task_interface import (
     ChipCallable,
@@ -24,7 +26,7 @@ from simpler.task_interface import (
     TensorArgType,
     get_element_size,
 )
-from simpler.worker import RunHandle
+from simpler.worker import RunHandle, Worker
 
 from simpler_setup.kernel_compiler import KernelCompiler
 
@@ -112,9 +114,34 @@ def mla_pack_cores(query_cores):
     return tuple(36 * region + local for region, row in enumerate(query_cores) for local in row)
 
 
+@dataclass(frozen=True, eq=False)
+class Registration:
+    """The standalone entry owns one query variant for every request on its Worker."""
+
+    worker: Worker
+    built: InitVar[ChipCallable]
+    _handle: CallableHandle | None = field(init=False)
+    signature: tuple[D, ...] = field(init=False)
+    compensated: bool = field(init=False)
+
+    def __post_init__(self, built):
+        query = {built.child_func_id(i) for i in range(built.child_count)} & {17, 137}
+        if len(query) != 1:
+            raise ValueError("standalone MLA requires exactly one query kernel")
+        object.__setattr__(self, "compensated", 137 in query)
+        object.__setattr__(self, "signature", tuple(built.sig(i) for i in range(built.sig_count)))
+        object.__setattr__(self, "_handle", self.worker.register(built))
+
+    def unregister(self):
+        if self._handle is None:
+            raise ValueError("retired MLA registration")
+        self.worker.unregister(self._handle)
+        object.__setattr__(self, "_handle", None)
+
+
 def register(worker, built):
-    """Return a handle owned and unregistered by the caller on this Worker."""
-    return worker.register(built)
+    """Call entry.unregister() after its last Run."""
+    return Registration(worker, built)
 
 
 # ── Request Preparation ───────────────
@@ -261,15 +288,23 @@ def deploy(
 # ── Execution ─────────────────────────
 
 
-def launch(worker, handle, binding, config, *, compiled_for=None):
-    if binding["batch"].worker is not worker:
+def launch(worker, entry, binding, config):
+    if not isinstance(entry, Registration) or entry._handle is None:
+        raise ValueError("expected a live MLA registration")
+    if entry.worker is not worker or binding["batch"].worker is not worker:
         raise ValueError("invalid MLA Worker")
-    if compiled_for and (
-        compiled_for["signature"] != binding["signature"] or compiled_for["compensated"] != binding["compensated"]
+    args = binding["args"]
+    signature = tuple(args.direction(i) for i in range(args.tensor_count())) + (D.SCALAR,) * args.scalar_count()
+    if (
+        entry.signature != tuple(binding["signature"])
+        or entry.signature != signature
+        or entry.compensated != binding["compensated"]
+        or not args.scalar_count()
+        or args.scalar(0) != int(entry.compensated)
     ):
         raise ValueError("MLA callable variant mismatch")
     validate_receivers(binding)
-    return binding["batch"].launch(handle, binding["args"], config)
+    return binding["batch"].launch(entry._handle, args, config)
 
 
 def validate_receivers(binding):

@@ -10,9 +10,11 @@
 """C2 host contracts. Production execution is covered by the separate A5 replay."""
 
 import os
+import runpy
 import sys
 import tempfile
 import unittest
+from io import StringIO
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
@@ -162,6 +164,18 @@ class C2Recipes(unittest.TestCase):
             results = layer_replay.measure_replay(None, actual, expected)
             self.assertEqual(results["selected_positions"]["passed"], passed)
             self.assertFalse(results["index_q"]["passed"])
+
+    def test_retrieval_replay_cli(self):
+        for mode in ("c1", "c2"):
+            with (
+                patch.object(sys, "argv", ["golden", mode, "--help"]),
+                patch.object(sys, "stdout", StringIO()) as output,
+            ):
+                with self.assertRaises(SystemExit) as exit_status:
+                    runpy.run_path(recipes.__file__, run_name="__main__")
+            self.assertEqual(exit_status.exception.code, 0)
+            self.assertIn("--out", output.getvalue())
+            self.assertEqual("--compat-unused-indexer-imports" in output.getvalue(), mode == "c2")
 
     def test_retrieval_mla_reference_is_independent_of_device_ids(self):
         inputs, expected = recipes.prepare_c2("fixed_batch")

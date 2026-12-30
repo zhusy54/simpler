@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import struct
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -845,3 +846,12 @@ def measure_c2(inputs, actual, expected):
 
 def replay_c2():
     return c2_main("c2_retrieval", C2_CASES, prepare_c2, execute, measure_c2)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("c1", "c2"))
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    sys.argv[1:] = options.args
+    raise SystemExit(c1_main() if options.mode == "c1" else replay_c2())
