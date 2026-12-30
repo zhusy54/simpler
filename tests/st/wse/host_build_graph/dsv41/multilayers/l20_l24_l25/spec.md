@@ -17,7 +17,8 @@ selection, page and expert records belong to the request.
 The graph consumes eight tokens after 1,016 history positions. The caller
 supplies each layer's own remote expert results, window and weights.
 L20 writes the only GM pool in slot 0. Slot 360 is HC QA work on every
-deployment. The default layout has 3,415 tensors. Physical remapping
+deployment. The default layout has 3,191 tensors. WO/HC allocates its packed results, projection scratch
+and attention views within its per-Core workspace. Physical remapping
 changes column participation and can change the count. The direct path has no scalars or injected SRAM pool arguments.
 
 | Layer | Tasks | Blocks | Producer and consumer |

@@ -19,9 +19,64 @@
 #include <string_view>
 #include <tuple>
 
+namespace dsv41::variants {
+enum class Family { swa, c2_full, c2_reuse, c1_full, c1_reindex, c1_reuse };
+
+struct Layer {
+    Family family;
+    bool compensated_wo, compensated_ffn, c2_gate;
+
+    constexpr bool swa() const { return family == Family::swa; }
+    constexpr bool c1() const {
+        return family == Family::c1_full || family == Family::c1_reindex || family == Family::c1_reuse;
+    }
+    constexpr bool full_c1() const { return family == Family::c1_full; }
+    constexpr bool rescan() const { return family == Family::c1_reindex; }
+    constexpr bool fused_index() const { return family == Family::c2_full; }
+    constexpr bool reuse_attention() const { return family == Family::c2_reuse; }
+    constexpr bool compensated_query() const { return !swa(); }
+};
+
+}  // namespace dsv41::variants
+
+namespace dsv41 {
+struct StageBudget {
+    unsigned layer;
+    const char *stage;
+    unsigned core;
+    bool weight;
+    unsigned size;
+};
+
+// Derive slices from the actual parent Views. A child only sees its own budget.
+template <class Fields, class Rows, size_t N>
+void bind_storage(const Fields &parents, Rows &rows, const StageBudget (&budgets)[N]) {
+    using Key = typename Fields::key_type;
+    std::map<Key, uint64_t> ends;
+    for (const auto &s : budgets) {
+        const Key key{s.weight ? "ModelWeights" : "layer_workspace", s.core};
+        const auto &parent = parents.at(key);
+        auto &end = ends[key];
+        const auto start = (end + 127) & ~uint64_t(127);
+        end = start + s.size;
+        if (!s.size || end > parent.nbytes()) throw std::invalid_argument("invalid stage budget");
+        if (std::string_view(s.stage) == "combine" &&
+            parent.buffer.addr + parent.start_offset - rt_wse_local_sram(s.core).base + end > (1u << 27))
+            throw std::invalid_argument("Combine notification exceeds 27 bits");
+        auto &row = rows.at(s.layer);
+        auto &fields = s.weight ? row.weights : row.scratch;
+        if (!fields.emplace(Key{s.stage, s.core}, parent.slice(0, start, end)).second)
+            throw std::invalid_argument("duplicate stage budget");
+    }
+    for (const auto &[key, parent] : parents)
+        if (ends.at(key) != parent.nbytes()) throw std::invalid_argument("unused stage storage");
+}
+}  // namespace dsv41
+
 namespace dsv41::c1_chain {
 struct Deployment {
     unsigned layer, start;
+    const variants::Layer variant;
     std::array<unsigned, 64> query;
     std::array<unsigned, 40> kv;
     std::array<unsigned, 64> pack;
@@ -38,28 +93,19 @@ struct Column {
     uint32_t shape[4], stride[4];
     unsigned bytes;
 };
-struct Segment {
-    unsigned layer;
-    const char *stage;
-    unsigned core;
-    bool weight;
-    unsigned offset, size;
-};
-
 // Each typed column belongs to one physical core. Only its participating layers consume a row.
 using Key = std::pair<std::string_view, unsigned>;
 using Fields = std::map<Key, Tensor>;
 struct Row : Deployment {
-    const ChipTaskArgs &root;
     static constexpr bool managed = false, rotated_wo = false;
     bool remapped = false;
     unsigned transform = 0;
     Fields values, weights, scratch;
-    Row(const Deployment &deployment, const ChipTaskArgs &root) :
-        Deployment(deployment),
-        root(root) {}
+    explicit Row(const Deployment &deployment) :
+        Deployment(deployment) {}
+    unsigned rotation_offset() const { return 0; }
     Tensor operator()(std::string_view name, unsigned core) const {
-        if (name == "Scan.pages.C1") name = layer == 20 ? "Scan.pages.C1.F" : "Scan.pages.C1.R";
+        if (name == "Scan.pages.C1") name = variant.full_c1() ? "Scan.pages.C1.F" : "Scan.pages.C1.R";
         const auto it = values.find({name, core});
         if (it == values.end())
             throw std::invalid_argument(

@@ -455,13 +455,14 @@ def check_combine_row(ep, root, row, core, device, size):
     assert ep.address.base == root + row * size, "wrong shard or offset"
 
 
-def check_combine_reservation(core, layers, segments, extent):
+def check_combine_reservation(core, layers, budgets, extent):
     """K136 notification storage precedes every per-layer workspace on a receiver."""
-    cursor = 32768 * layers
-    for _, _, owner, weight, offset, size in segments:
-        if owner == core and not weight:
-            assert offset == (cursor + 127) // 128 * 128 and size > 0, "unexpected workspace gap"
-            cursor = offset + size
+    stages = [(stage, size) for _, stage, owner, weight, size in budgets if owner == core and not weight]
+    assert stages[:layers] == [("combine", 32768)] * layers
+    cursor = 0
+    for _, size in stages:
+        assert size > 0
+        cursor = (cursor + 127) // 128 * 128 + size
     assert cursor == extent, "workspace fields end at a different byte"
 
 
@@ -509,10 +510,11 @@ def check_combine_columns(binding):
         for name in sizes:
             expected.update((n, name, c) for c in roles.get(name, dense))
     reservations = set()
+    assert not any(col.name.startswith("WO.") for col in model.columns)
     for index, col in enumerate(model.columns, 1):
         if col.name == "layer_workspace" and col.core in dense:
             _, extent = native_span(model.args.tensor(index))
-            check_combine_reservation(col.core, len(layers), model.segments, extent)
+            check_combine_reservation(col.core, len(layers), model.budgets, extent)
             reservations.add(col.core)
         if col.name not in sizes:
             continue

@@ -206,6 +206,7 @@ def weight_matrices(payload, *, slots=range(4)):
     return matrices
 
 
+COMBINE_WORKSPACE_BYTES = 32768
 ROUTED_UP = tuple(tuple(range(30 * r, 30 * r + 24)) for r in range(3))
 SHARED_UP = tuple(range(90, 120)) + tuple(30 * r + lane for r in range(3) for lane in (24, 25))
 EXPERT_UP = (*ROUTED_UP, SHARED_UP)
@@ -262,7 +263,20 @@ def expert_plan(inputs, placement=None):
     payload = dict(
         expert_weights=inputs["expert_weights"], options=dict(seed=inputs["options"].get("expert_seed", 41112))
     )
-    return _pack_experts(payload, owners, model, sizes, 16, keep=keep, preloaded=False, dispatch_owners=gate_owners)
+    model, sizes = _pack_experts(
+        payload, owners, model, sizes, 16, keep=keep, preloaded=False, dispatch_owners=gate_owners
+    )
+    if inputs.get("graph_inputs"):
+        # Backbone ranks keep dispatch and unpublished expert results in the same private arena.
+        if owners != gate_owners:
+            raise ValueError("backbone requires co-located Gate and expert ranks")
+        for rank, core in enumerate(owners):
+            sizes[core] += 6144 if rank < 80 else 4096
+            if rank % 30 == 0:
+                sizes[core] += 163840 + (512 if rank < 90 else 0)
+            if rank < 90 and rank % 30 < 24:
+                sizes[core] += 84736
+    return model, sizes
 
 
 def draft_weight_shards(inputs):
@@ -571,16 +585,18 @@ def tail_graph_fields(inputs, pack_cores):
     for name, (slot, data, _) in zip(names, gate.request_columns(inputs), strict=True):
         fields[f"Gate.{name}[{slot}]"] = {owners[30 * slot]: data}
     fields["Gate.selection"] = dict.fromkeys(gate.selection_cores(inputs, owners))
-    fields["Gate.pair"] = dict.fromkeys(owners[::30][:3])
-    fields["Gate.selected"] = dict(fields["Gate.pair"])
-    fields["Gate.dispatch.routed"] = dict.fromkeys(owners[r] for ranks in EXPERT_UP[:3] for r in ranks)
     fields["Gate.dispatch.shared"] = dict.fromkeys((owners[r] for r in EXPERT_UP[3]), gate.shared_dispatch(inputs))
     experts = expert_owners(placement=inputs.get("stage_placements", {}).get("ffn"))
-    fields["FFN.output.routed"] = dict.fromkeys(experts[::30][:3])
-    fields["FFN.output.shared"] = {experts[90]: bytes(163840)}
-    for name in ("local", "packed"):
-        fields[f"FFN.{name}.routed"] = dict.fromkeys(experts[:80])
-        fields[f"FFN.{name}.shared"] = dict.fromkeys(experts[80:])
+    if not inputs.get("graph_inputs"):
+        fields["Gate.pair"] = dict.fromkeys(owners[::30][:3])
+        fields["Gate.selected"] = dict(fields["Gate.pair"])
+        fields["Gate.dispatch.routed"] = dict.fromkeys(owners[r] for ranks in EXPERT_UP[:3] for r in ranks)
+        fields["FFN.output.routed"] = dict.fromkeys(experts[::30][:3])
+        fields["FFN.output.shared"] = {experts[90]: bytes(163840)}
+        fields["FFN.local.routed"] = dict.fromkeys(experts[:80])
+        fields["FFN.local.shared"] = dict.fromkeys(experts[80:])
+    fields["FFN.packed.routed"] = dict.fromkeys(experts[:80])
+    fields["FFN.packed.shared"] = dict.fromkeys(experts[80:])
     return fields
 
 
@@ -708,7 +724,7 @@ def _bind_combine_fields(batch, inputs, args, fields):
             args.add_tensor(ep.tensor(), TensorArgType.INPUT)
             fields[name].append(ep)
 
-    for name, size in (("x", 4096), ("pre_mix", 128), ("landing", 1024), ("combine_ws", 32768)):
+    for name, size in (("x", 4096), ("pre_mix", 128), ("landing", 1024), ("combine_ws", COMBINE_WORKSPACE_BYTES)):
         tag = TensorArgType.INOUT if name == "combine_ws" else TensorArgType.OUTPUT_EXISTING
         fields[name] = bind_field_group(batch, cores, size, tag)
         for ep in fields[name]:

@@ -51,5 +51,11 @@ def test_rejected_sram_plan_releases_chain(st_platform, st_device_ids, tmp_path,
             patch.object(worker, "_submit_locked", side_effect=AssertionError("invalid SRAM plan reached launch")),
             pytest.raises((ValueError, MemoryError), match="boundary|exceed|capacity|available"),
         ):
-            program.deploy(worker, samples, built=[(101, None)], build_dir=tmp_path, device_ids=st_device_ids)
+            program.deploy(
+                worker,
+                samples,
+                built=[(kid, None) for kid in (101, 130, 134, 137, 245, 246, 247, 252)],
+                build_dir=tmp_path,
+                device_ids=st_device_ids,
+            )
         assert len(allocated) == 8 and set(worker._fixed_allocations) == baseline

@@ -21,6 +21,7 @@ from simpler_setup.kernel_compiler import KernelCompiler
 
 from ...common.communication.tensor_transfer import Endpoint
 from ..hc_qa.program import allocate_frames, bf16_bytes, device_id, physical_core_id, placement_override
+from ..k.program import cache_uploads, check_retained_write, region
 
 CORES = 120
 RETICLES = 4
@@ -663,6 +664,11 @@ def _validate_rescan(inputs, cores):
             raise ValueError("Scan and FA are on different cores")
 
 
+def pool_write(worker, address, size):
+    """Reserve the GM destination through page and pool uploads."""
+    return cache_uploads(worker, (region("attention pool", address, size),))
+
+
 def _hold_pool(batch, inputs, pool):
     worker = batch.worker
     offset = inputs.get("global_offset", 0)
@@ -670,9 +676,6 @@ def _hold_pool(batch, inputs, pool):
     if offset < 0 or offset + pool.nbytes > gm.nbytes:
         raise ValueError("invalid attention pool capacity")
     address = gm + offset
-    held = getattr(worker, "_attention_pool", None)
-    if held and held.batch._state != "closed" and address.base < held.end and held.base < address.base + pool.nbytes:
-        raise ValueError("attention pool overlaps retained reader")
     source = SimpleNamespace(
         batch=batch,
         base=address.base,
@@ -685,13 +688,16 @@ def _hold_pool(batch, inputs, pool):
         operands=[],
         initialized=[],
     )
-    worker._attention_pool = source
 
     def release():
-        if worker._attention_pool is source:
-            worker._attention_pool = None
+        with worker._fixed_memory_lock:
+            if getattr(worker, "_attention_pool", None) is source:
+                worker._attention_pool = None
 
     batch.callback(release)
+    with worker._fixed_memory_lock:
+        check_retained_write(worker, source.base, source.end - source.base)
+        worker._attention_pool = source
     return source
 
 
